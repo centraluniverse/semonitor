@@ -1,8 +1,9 @@
 # SolarEdge Monitoring
 
-[![Lint](https://github.com/centraluniverse/semonitor/actions/workflows/lint.yaml/badge.svg?branch=master)](https://github.com/centraluniverse/semonitor/actions/workflows/lint.yaml)
-[![Tests](https://github.com/centraluniverse/semonitor/actions/workflows/tests.yaml/badge.svg?branch=master)](https://github.com/centraluniverse/semonitor/actions/workflows/tests.yaml)
-[![Mutation](https://github.com/centraluniverse/semonitor/actions/workflows/mutation.yaml/badge.svg?branch=master)](https://github.com/centraluniverse/semonitor/actions/workflows/mutation.yaml)
+[![Lint](https://github.com/centraluniverse/semonitor/actions/workflows/lint.yaml/badge.svg)](https://github.com/centraluniverse/semonitor/actions/workflows/lint.yaml)
+[![Tests](https://github.com/centraluniverse/semonitor/actions/workflows/build.yaml/badge.svg)](https://github.com/centraluniverse/semonitor/actions/workflows/build.yaml)
+[![Mutation](https://github.com/centraluniverse/semonitor/actions/workflows/mutation.yaml/badge.svg)](https://github.com/centraluniverse/semonitor/actions/workflows/mutation.yaml)
+[![Build](https://github.com/centraluniverse/semonitor/actions/workflows/build.yaml/badge.svg)](https://github.com/centraluniverse/semonitor/actions/workflows/build.yaml)
 
 
 This project enables monitoring the performance data of SolarEdge inverters and
