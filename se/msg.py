@@ -127,7 +127,7 @@ def validateMsg(msg):
     return (msgSeq, fromAddr, toAddr, function, data)
 
 # format a message
-def formatMsg(msgSeq, fromAddr, toAddr, function, data=b"", encrypt=True):
+def formatMsg(msgSeq, fromAddr, toAddr, function, data=b""):
     checksum = calcCrc(bytearray(struct.pack(">HLLH", msgSeq, fromAddr, toAddr, function)) + data)
     msg = bytearray(struct.pack("<HHHLLH", len(data), ~len(data) & 0xffff, msgSeq,
                       fromAddr, toAddr, function) + data + struct.pack("<H", checksum))
