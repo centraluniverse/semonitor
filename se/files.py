@@ -2,11 +2,14 @@
 
 import logging
 import sys
+import time
 from pathlib import Path
 
 import serial
 
 logger = logging.getLogger(__name__)
+DATE_PLACEHOLDER = "__date__"
+TIME_PLACEHOLDER = "__time__"
 
 
 def open_serial(in_file_name, baud_rate):
@@ -51,11 +54,11 @@ def open_out_file(file_name, write_mode="wb"):
     """
     Open the output file in write_mode, or return None if no name is given.
 
-    The tokens __date__ and __datetime__ in the name are replaced by the
-    current date, and the current date and time. The parent directories of
-    the file are created when they are missing. In write mode an existing file
-    is never overwritten or truncated: the first free numbered name is used
-    instead, out.json becoming out.1.json and so on.
+    The tokens __date__ and __time__ in the name are replaced by the current
+    date (%Y%m%d) and time (%H%M%S), so __date____time__ gives both. The parent
+    directories of the file are created when they are missing. In write mode an
+    existing file is never overwritten or truncated: the first free numbered
+    name is used instead, out.json becoming out.1.json and so on.
 
     Args:
         file_name: The name of the file, which may be empty or None.
@@ -65,6 +68,8 @@ def open_out_file(file_name, write_mode="wb"):
         The open file, or None if no name is given.
     """
     if file_name:
+        file_name = file_name.replace(DATE_PLACEHOLDER, time.strftime("%Y%m%d"))
+        file_name = file_name.replace(TIME_PLACEHOLDER, time.strftime("%H%M%S"))
         path = Path(file_name)
         path.parent.mkdir(parents=True, exist_ok=True)
         if write_mode == "wb":
