@@ -81,7 +81,9 @@ def open_out_file(
         The open file, or None if no name is given.
     """
     if file_name:
-        return cast("BinaryIO", Path(file_name).open(write_mode))
+        path = Path(file_name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return cast("BinaryIO", path.open(write_mode))
     return None
 
 
