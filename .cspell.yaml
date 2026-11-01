@@ -99,6 +99,7 @@ words:
   - gmtoff
   - keepends
   - logutils
+  - mday
   - mktime
   - setdefaulttimeout
   - ttyname

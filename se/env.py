@@ -6,6 +6,7 @@ the command line.
 """
 
 import argparse
+import datetime as dt
 import logging
 import logging.handlers
 import math
@@ -24,6 +25,12 @@ logger = logging.getLogger(__name__)
 # upper bounds (W) for -P: only typos and unit mix-ups are rejected
 MAX_RATED_POWER_INVERTER = 200000
 MAX_RATED_POWER_OPTIMIZER = 5000
+
+# local time of day for the daily exit when -n is given 'default'
+NADIR_DEFAULT = dt.time(1, 40)
+# nadir given as 'event': exit on the inverter's end-of-day event instead of a
+# time
+NADIR_EVENT = "event"
 
 # run environment that is derived from the arguments that defines how the
 # program will behave
@@ -174,6 +181,31 @@ class OnceAction(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
+def validated_nadir(time_str):
+    """
+    Validate the time of day to exit at, given as HH:MM, "default" or "event".
+
+    Returns:
+        The default time, the string "event" for the inverter's end-of-day
+        event, or the given time as a time of day.
+
+    Raises:
+        argparse.ArgumentTypeError: If the time is not valid.
+    """
+    if time_str.lower() == "default":
+        return NADIR_DEFAULT
+    if time_str.lower() == NADIR_EVENT:
+        return NADIR_EVENT
+    m = re.match(r"^([01]?[0-9]|2[0-3]):([0-5][0-9])$", time_str)
+    if not m:
+        msg = (
+            "Invalid nadir, expected 24h HH:MM, 'default' or 'event': "
+            f"{time_str}"
+        )
+        raise argparse.ArgumentTypeError(msg)
+    return dt.time(int(m.group(1)), int(m.group(2)))
+
+
 # the parser of the command line
 def _make_parser():
     """
@@ -267,6 +299,15 @@ def _make_parser():
             "repairs it, repeatable (default: no repair)"
         ),
     )
+    parser.add_argument(
+        "-n",
+        dest="nadir",
+        type=validated_nadir,
+        default=None,
+        metavar="HH:MM|default|event",
+        help="exit daily at local HH:MM ('default' 01:40) or on the inverter end-of-day 'event'",
+    )
+
     parser.add_argument(
         "-s",
         dest="slaves",
