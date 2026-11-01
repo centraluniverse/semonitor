@@ -138,7 +138,7 @@ def test_open_out_file_creates_the_file_in_the_given_mode(
     mode: str, workdir: Path
 ) -> None:
     with files.open_out_file("out.json", mode) as out_file:
-        assert out_file.mode == mode
+        assert out_file.mode == ("xb" if mode == "wb" else mode)
         assert out_file.name == "out.json"
         out_file.write(b"{}")
 
@@ -147,19 +147,61 @@ def test_open_out_file_creates_the_file_in_the_given_mode(
 
 def test_open_out_file_defaults_to_write_mode() -> None:
     with files.open_out_file("out.json") as out_file:
-        assert out_file.mode == "wb"
+        assert out_file.mode == "xb"
 
 
-def test_open_out_file_write_mode_truncates_an_existing_file(
+def test_open_out_file_write_mode_never_overwrites_an_existing_file(
     workdir: Path,
 ) -> None:
     (workdir / "out.json").write_bytes(b"old content")
 
     with files.open_out_file("out.json", "wb") as out_file:
+        assert out_file.name == "out.1.json"
         out_file.write(b"new")
 
-    assert (workdir / "out.json").read_bytes() == b"new"
-    assert [path.name for path in workdir.iterdir()] == ["out.json"]
+    assert (workdir / "out.json").read_bytes() == b"old content"
+    assert (workdir / "out.1.json").read_bytes() == b"new"
+    assert sorted(path.name for path in workdir.iterdir()) == [
+        "out.1.json",
+        "out.json",
+    ]
+
+
+def test_open_out_file_write_mode_skips_taken_numbered_names(
+    workdir: Path,
+) -> None:
+    for name in ("out.json", "out.1.json", "out.2.json"):
+        (workdir / name).write_bytes(b"old")
+
+    with files.open_out_file("out.json", "wb") as out_file:
+        assert out_file.name == "out.3.json"
+        out_file.write(b"new")
+
+    assert (workdir / "out.3.json").read_bytes() == b"new"
+    for name in ("out.json", "out.1.json", "out.2.json"):
+        assert (workdir / name).read_bytes() == b"old"
+
+
+def test_open_out_file_write_mode_keeps_the_directory_when_renaming(
+    workdir: Path,
+) -> None:
+    (workdir / "sub").mkdir()
+    (workdir / "sub" / "out.rec").write_bytes(b"old")
+
+    with files.open_out_file("sub/out.rec", "wb") as out_file:
+        assert out_file.name == "sub/out.1.rec"
+
+    assert (workdir / "sub" / "out.rec").read_bytes() == b"old"
+    assert (workdir / "sub" / "out.1.rec").exists()
+
+
+def test_open_out_file_write_mode_creates_missing_directories(
+    workdir: Path,
+) -> None:
+    with files.open_out_file("a/b/out.json", "wb") as out_file:
+        assert out_file.name == "a/b/out.json"
+
+    assert (workdir / "a" / "b" / "out.json").exists()
 
 
 def test_open_out_file_append_mode_extends_the_same_file(workdir: Path) -> None:
@@ -210,6 +252,77 @@ def test_open_out_file_parent_that_is_a_file_raises(workdir: Path) -> None:
         pytest.fail("open_out_file should not return a file")
 
     assert [path.name for path in workdir.iterdir()] == ["a"]
+
+
+def test_open_out_file_write_mode_fills_no_gaps(workdir: Path) -> None:
+    for name in ("out.json", "out.2.json"):
+        (workdir / name).write_bytes(b"")
+
+    with files.open_out_file("out.json", "wb") as out_file:
+        assert out_file.name == "out.1.json"
+
+
+def test_open_out_file_write_mode_handles_names_without_an_extension(
+    workdir: Path,
+) -> None:
+    (workdir / "out").write_bytes(b"")
+
+    with files.open_out_file("out", "wb") as out_file:
+        assert out_file.name == "out.1"
+
+
+def test_open_out_file_write_mode_only_splits_the_last_extension(
+    workdir: Path,
+) -> None:
+    (workdir / "out.tar.gz").write_bytes(b"")
+
+    with files.open_out_file("out.tar.gz", "wb") as out_file:
+        assert out_file.name == "out.tar.1.gz"
+
+
+def test_open_out_file_write_mode_treats_a_directory_as_taken(
+    workdir: Path,
+) -> None:
+    (workdir / "out.json").mkdir()
+
+    with files.open_out_file("out.json", "wb") as out_file:
+        assert out_file.name == "out.1.json"
+    assert (workdir / "out.json").is_dir()
+
+
+def test_open_out_file_write_mode_skips_a_directory_at_a_numbered_name(
+    workdir: Path,
+) -> None:
+    (workdir / "out.json").write_bytes(b"")
+    (workdir / "out.1.json").mkdir()
+
+    with files.open_out_file("out.json", "wb") as out_file:
+        assert out_file.name == "out.2.json"
+
+
+def test_open_out_file_write_mode_retries_after_a_race(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # another start creates out.json between the check and the exclusive create
+    real_open = Path.open
+    raced: list[Any] = []
+
+    def racing_open(
+        self: Path, mode: str = "r", *args: Any, **kwargs: Any
+    ) -> Any:
+        if mode == "xb" and not raced:
+            raced.append(self)
+            self.write_bytes(b"other start")
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", racing_open)
+
+    with files.open_out_file("out.json", "wb") as out_file:
+        assert out_file.name == "out.1.json"
+        out_file.write(b"new")
+
+    assert (workdir / "out.json").read_bytes() == b"other start"
+    assert (workdir / "out.1.json").read_bytes() == b"new"
 
 
 # --- close_out_files ----------------------------------------------------------
