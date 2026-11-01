@@ -957,9 +957,9 @@ HELP_FRAGMENTS = [
     "(default: False)",
     "-m function as an RS485 master (default: False)",
     "-o OUTFILE Write performance data to the specified file in JSON format "
-    "(default: stdout). (default: stdout)",
-    "-r RECORD file to record all incoming and outgoing messages to "
-    "(default: None)",
+    "(default: stdout). Supports __date__ and __time__. (default: stdout)",
+    "-r RECORD file to record all incoming and outgoing messages to. "
+    "Supports __date__ and __time__. (default: None)",
     "-s SLAVES comma-delimited list of SolarEdge slave inverter IDs "
     "(default: [])",
     "-t {2,4} serial data source type (2=RS232, 4=RS485) (default: None)",

@@ -246,8 +246,11 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
     -m                   function as an RS485 master
     -o outfile           write performance data to the specified file in
                          JSON format (default: stdout)
+                         __date__ and __time__ are replaced with the
+                         current date and time, also in folders __date__/o.json
     -P [ID=]W[:OW],...   rated AC power in watts of the inverters, see below
     -r recfile           file to record all incoming and outgoing messages to
+                         (supports __date__ and __time__)
     -R level             repair a frame with one bit wrong, or a damaged length,
                          when that is the only fault: crc (a bit of the
                          checksum), data (a bit of the header or data, which
