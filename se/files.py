@@ -53,9 +53,9 @@ def open_out_file(file_name, write_mode="wb"):
 
     The tokens __date__ and __datetime__ in the name are replaced by the
     current date, and the current date and time. The parent directories of
-    the file are created when they are missing. An existing file is never
-    overwritten in write mode, the next free name from next_free_file_name()
-    is used instead.
+    the file are created when they are missing. In write mode an existing file
+    is never overwritten or truncated: the first free numbered name is used
+    instead, out.json becoming out.1.json and so on.
 
     Args:
         file_name: The name of the file, which may be empty or None.
@@ -67,8 +67,34 @@ def open_out_file(file_name, write_mode="wb"):
     if file_name:
         path = Path(file_name)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if write_mode == "wb":
+            return _create_new_file(path)
         return path.open(write_mode)
     return None
+
+
+def _create_new_file(path):
+    """
+    Create path, or the first free numbered name, without truncating anything.
+
+    The file is created exclusively, so a file that appears between the check
+    and the create, as with two starts at once, is never overwritten: the next
+    numbered name is tried instead.
+
+    Args:
+        path: The Path of the file wanted.
+
+    Returns:
+        The open file.
+    """
+    candidate = path
+    count = 0
+    while True:
+        try:
+            return candidate.open("xb")
+        except FileExistsError:
+            count += 1
+            candidate = path.with_name(f"{path.stem}.{count}{path.suffix}")
 
 
 def close_out_files(rec_file, out_file):
