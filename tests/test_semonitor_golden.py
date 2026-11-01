@@ -74,7 +74,7 @@ def test_output_defaults_to_stdout(
     assert result.stdout == golden("json", sample).read_bytes()
 
 
-def test_output_is_overwritten_without_append(
+def test_output_is_not_overwritten_without_append(
     run_semonitor: Callable[..., Any], golden: Callable[..., Any], sample: str
 ) -> None:
     args = ("-x", "-r", "out.rec", "-o", "out.json", golden("rec", sample))
@@ -82,8 +82,12 @@ def test_output_is_overwritten_without_append(
     assert run_semonitor(*args).returncode == 0
     assert run_semonitor(*args).returncode == 0
 
-    assert Path("out.json").read_bytes() == golden("json", sample).read_bytes()
-    assert Path("out.rec").read_bytes() == golden("rec", sample).read_bytes()
+    for name in ("out.json", "out.1.json"):
+        assert Path(name).read_bytes() == golden("json", sample).read_bytes()
+    for name in ("out.rec", "out.1.rec"):
+        assert Path(name).read_bytes() == golden("rec", sample).read_bytes()
+    assert not Path("out.2.json").exists()
+    assert not Path("out.2.rec").exists()
 
 
 def test_append_adds_to_the_existing_output(
