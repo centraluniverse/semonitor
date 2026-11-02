@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Copyright (C) 2026 Olliver Schinagl <oliver@schinagl.nl>
+
+# Set up (or refresh) the venv and hook cache, and run on everything: ./pre-commit.sh
+# Run again, without the set up: .venv/bin/pre-commit run --all-files
+
+# Never touch: golden test data and the verbatim GPLv3 text.
+exclude: ^(LICENSE$|test/(csv|json|pcap|rec)/)
+
+repos:
+  - repo: local
+    hooks:
+      - id: check-added-large-files
+        name: check for added large files
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: check-added-large-files
+      - id: check-merge-conflict
+        name: check for merge conflicts
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: check-merge-conflict
+        types: [text]
+      - id: mixed-line-ending
+        name: mixed line ending
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: mixed-line-ending --fix=no
+        types: [text]
+
+      - id: outdated-hook-environments
+        name: outdated hook environments
+        language: unsupported
+        entry: |
+          sh -c '
+          root=${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-${HOME}/.cache}/pre-commit}
+          for dir in "${root}"/repo*/py_env-* "${root}"/repo*/node_env-*; do
+              if [ ! -d "${dir}" ]; then
+                  continue
+              fi
+              case "${dir}" in
+              */py_env-*)
+                  rows=$(PIP_DISABLE_PIP_VERSION_CHECK=1 "${dir}/bin/python" -m pip list \
+                      --outdated --not-required --format=columns --retries=0 --timeout=3 2>/dev/null |
+                      sed -e 1,2d -e "/^pip /d" -e "/^setuptools /d" -e "/^wheel /d")
+                  ;;
+              */node_env-*)
+                  rows=$(PATH="${dir}/bin:${PATH}" npm outdated -g --prefix "${dir}" \
+                      --fetch-retries=0 --fetch-timeout=3000 2>/dev/null |
+                      sed 1d | grep -v "^npm ")
+                  ;;
+              esac
+              if [ -n "${rows}" ]; then
+                  printf "%s\n" "${rows}"
+                  stale="precommit_outdated"
+              fi
+          done
+          if [ "${stale:-}" = "precommit_outdated" ]; then
+              echo "pre-commit hooks outdated, run: ./pre-commit.sh" >&2
+              exit 1
+          fi
+          exit 0
+          ' --
+        pass_filenames: false
+        always_run: true
