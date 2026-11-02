@@ -27,7 +27,7 @@ def main():
         except:
             print("We could not open %s. Exiting" % ars.infile)
             sys.exit(1)
-        # We always set looper = False for files, even if the args set it to true. 
+        # We always set looper = False for files, even if the args set it to true.
         looper = False
 
     lastwrite = 0
@@ -78,14 +78,14 @@ def main():
         else:
             blank_cnt += 1
             time.sleep(0.5)
-     # Let's not leave output files open if we haven't seen data in a while
+        # Let's not leave output files open if we haven't seen data in a while
         if curepoch - lastwrite > openfilesecs:
             if debug:
                 print("Well it's been %s seconds, closing file" % openfilesecs)
             if writefile is not None:
                 writefile.close()
                 writefile = None
-        # Keep track of when we are looping and report on it of debug is enabled.
+        # Count the loops, and report them if debug is enabled.
         lreport = 60
         if lcnt % lreport == 0:
             lcnt = 0
@@ -108,14 +108,10 @@ def getargs():
     parser.add_argument("infile", default="stdin", nargs='?', help="File to process. The Default of stdin is used to pipe data to this script. Otherwise it will just process a single file (provided by -s) and exit)")
 
     defargs = parser.parse_args()
-    if defargs.looper == True and defargs.infile != "stdin": 
+    if defargs.looper == True and defargs.infile != "stdin":
         print("Warning: You have set wait forever (-w) on a infile that is not stdin, we will NOT wait forever")
 
     return defargs
-
-
-
- 
 
 
 if __name__ == "__main__":
