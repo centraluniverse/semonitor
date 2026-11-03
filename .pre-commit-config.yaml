@@ -140,6 +140,13 @@ repos:
         entry: check-yaml
         types: [yaml]
 
+      - id: check-toml
+        name: check toml
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: check-toml
+        types: [toml]
+
       - id: outdated-hook-environments
         name: outdated hook environments
         language: unsupported
