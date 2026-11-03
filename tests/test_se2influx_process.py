@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 UTILITIES = Path(__file__).resolve().parent.parent / "utilities"
 SCRIPT = UTILITIES / "se2influx.py"
-WRAPPER = Path(__file__).resolve().parent.parent / "scripts" / "se2influx"
+WRAPPER = Path(__file__).resolve().parent.parent / "scripts" / "se2influx.sh"
 
 
 class FakeInfluxClient:
