@@ -69,3 +69,13 @@ pytest_add_cli_args = ["-o", "addopts="]
 builtin = "clear,rare,en-GB_to_en-US"
 skip = "*.csv,*.json,*.md,*.msg,*.pcap,*.rec,LICENSE"
 ignore-regex = '\bcancelled\(\)'  # GitHub Actions spells it as `cancelled()`.
+
+[tool.ruff]
+line-length = 80
+extend-exclude = ["test"]
+
+[tool.ruff.format]
+# Always LF, the same as .editorconfig.
+line-ending = "lf"
+docstring-code-format = true
+docstring-code-line-length = "dynamic"
