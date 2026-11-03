@@ -76,3 +76,13 @@ strict = true
 files = ["semonitor.py", "se", "conversion", "tests", "utilities"]
 mypy_path = "conversion"
 explicit_package_bases = true
+
+[tool.ruff]
+line-length = 80
+extend-exclude = ["test"]
+
+[tool.ruff.format]
+# Always LF, the same as .editorconfig.
+line-ending = "lf"
+docstring-code-format = true
+docstring-code-line-length = "dynamic"
