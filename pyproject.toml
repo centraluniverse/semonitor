@@ -65,3 +65,8 @@ source_paths = [
 ]
 also_copy = ["scripts/"]
 pytest_add_cli_args = ["-o", "addopts="]
+
+[tool.codespell]
+builtin = "clear,rare,en-GB_to_en-US"
+skip = "*.csv,*.json,*.md,*.msg,*.pcap,*.rec,LICENSE"
+ignore-regex = '\bcancelled\(\)'  # GitHub Actions spells it as `cancelled()`.
