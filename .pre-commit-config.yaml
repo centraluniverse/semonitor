@@ -147,6 +147,13 @@ repos:
         entry: check-toml
         types: [toml]
 
+      - id: ruff-format
+        name: ruff format
+        language: python
+        additional_dependencies: [ruff]
+        entry: ruff format
+        types_or: [python, pyi, markdown]
+
       - id: outdated-hook-environments
         name: outdated hook environments
         language: unsupported

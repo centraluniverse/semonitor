@@ -68,7 +68,7 @@ is the default method from `ParseDevice` itself:
 
 ```python
 def wrap_in_ids(self):
-    return {self.devType: {self._seId : self}}
+    return {self.devType: {self._seId: self}}
 ```
 
 Subclasses which require additional identifiers simply define a
@@ -233,7 +233,7 @@ For `ParseDevice` itself, these are essentially dummy placeholders:
 ```python
 _dev = 0xFFFF  # dummy value, I hope. Should be overwritten in subclasses.
 _devName = "Unknown_device"
-devType = '{}_{:#06x}'.format(_devName, _dev)
+devType = "{}_{:#06x}".format(_devName, _dev)
 ```
 
 For a subclass such as `ParseDevice_0x0030` they are more meaningful:
@@ -241,7 +241,7 @@ For a subclass such as `ParseDevice_0x0030` they are more meaningful:
 ```python
 _dev = 0x0030
 _devName = "batteries"
-devType = '{}_{:#06x}'.format(_devName, _dev)
+devType = "{}_{:#06x}".format(_devName, _dev)
 ```
 
 `_dev` must match the `seType` that appears at the start of the data
