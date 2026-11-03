@@ -119,6 +119,13 @@ repos:
         require_serial: true
         types: [text]
 
+      - id: shellcheck
+        name: shellcheck
+        language: python
+        additional_dependencies: [shellcheck-py]
+        entry: shellcheck
+        types: [shell]
+
       - id: outdated-hook-environments
         name: outdated hook environments
         language: unsupported
