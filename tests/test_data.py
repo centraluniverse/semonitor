@@ -1218,7 +1218,10 @@ def test_each_limit_accepts_its_bounds_and_flags_the_values_past_them(
             "inverter3", "CosPhi1", se.data.NO_VALUE, id="float-power-factor"
         ),
         pytest.param(
-            "inverter", "Pmax", se.data.NO_VALUE, id="float-pmax",
+            "inverter",
+            "Pmax",
+            se.data.NO_VALUE,
+            id="float-pmax",
             marks=TARGET_NO_NAN,
         ),
     ],
@@ -1429,7 +1432,9 @@ def test_every_recorded_post_passes_the_absolute_limits(sample):
 
     assert posts
     for data in posts:
-        msg_data = se.data.parseData(se.commands.PROT_CMD_SERVER_POST_DATA, data)
+        msg_data = se.data.parseData(
+            se.commands.PROT_CMD_SERVER_POST_DATA, data
+        )
         assert check_values(msg_data) == ([], [])
 
 
@@ -1614,9 +1619,7 @@ def test_optimizers_take_the_largest_rated_optimizer_power_of_all_entries():
     rated = {"73124CBA": entry(RATED, 300.0), None: entry(RATED, 440.0)}
 
     assert checked(devices("optimizer", "Eday", 11616.0), rated) == ([], [])
-    assert severities(
-        devices("optimizer", "Eday", 11617.0), rated
-    ) == ["error"]
+    assert severities(devices("optimizer", "Eday", 11617.0), rated) == ["error"]
 
 
 def test_a_rated_inverter_power_alone_leaves_the_optimizers_unscaled():

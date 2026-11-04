@@ -172,7 +172,10 @@ def test_rated_power_is_empty_by_default(get_args):
             "73124CBA=3000,7e1a0823=4000",
             {"73124CBA": entry(3000.0), "7E1A0823": entry(4000.0)},
         ),
-        ("5000,73124CBA=3000", {None: entry(5000.0), "73124CBA": entry(3000.0)}),
+        (
+            "5000,73124CBA=3000",
+            {None: entry(5000.0), "73124CBA": entry(3000.0)},
+        ),
         ("5000:440", {None: entry(5000.0, 440.0)}),
         ("73124cba=5000:440", {"73124CBA": entry(5000.0, 440.0)}),
         (

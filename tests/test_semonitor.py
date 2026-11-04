@@ -652,7 +652,15 @@ BAD_OPT = 0x00000A02  # parsed as "A02"
 def optimizer_record(opt_id, vmod=38.0):
     body = struct.pack(
         se.dataparams.optInFmt,
-        STAMP, 0x73124CBA, 0, 1000, vmod, 37.0, 8.5, 120.0, 40.0,
+        STAMP,
+        0x73124CBA,
+        0,
+        1000,
+        vmod,
+        37.0,
+        8.5,
+        120.0,
+        40.0,
     )
     return struct.pack("<HLH", 0x0000, opt_id, len(body)) + body
 
@@ -699,7 +707,10 @@ def test_unusual_values_are_logged_as_a_warning_and_never_discarded(
 
     (record,) = caplog.records
     assert record.levelno == logging.WARNING
-    assert "Values outside the usual range: inverter 73124CBA Freq=75.0" in caplog.text
+    assert (
+        "Values outside the usual range: inverter 73124CBA Freq=75.0"
+        in caplog.text
+    )
     assert "discarded" not in caplog.text
     assert b"73124CBA" in files.out.getvalue()
     assert files.line.written
@@ -820,9 +831,7 @@ def test_the_count_starts_over_after_the_ack(sm, files):
     assert replies(files) == [NACK] * sm.MAX_NACKS + [ACK, NACK]
 
 
-def test_a_resent_frame_with_a_new_sequence_number_is_the_same_frame(
-    sm, files
-):
+def test_a_resent_frame_with_a_new_sequence_number_is_the_same_frame(sm, files):
     data = inverter_record({18: 6.9513e34})
 
     for seq in range(1, sm.MAX_NACKS + 2):
@@ -924,7 +933,8 @@ def test_the_rej_rec_replays_to_the_same_error_without_strict(run_semonitor):
 
 def out_of_range_line(stderr):
     (line,) = [
-        text for text in stderr.splitlines()
+        text
+        for text in stderr.splitlines()
         if text.startswith("Values out of range")
     ]
     return line.replace(" (discarded)", "")
@@ -952,8 +962,15 @@ def test_the_o_file_never_gets_a_rejects_file(run_semonitor):
     Path("in.rec").write_bytes(MAGIC + inverter_post({23: 6000.0}))
 
     run = run_semonitor(
-        "-x", "--strict", "--rated-power", "5000",
-        "-r", "out.rec", "-o", "out.json", "in.rec",
+        "-x",
+        "--strict",
+        "--rated-power",
+        "5000",
+        "-r",
+        "out.rec",
+        "-o",
+        "out.json",
+        "in.rec",
     )
 
     assert "(discarded)" in run.stderr
