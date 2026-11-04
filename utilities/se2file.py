@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 
-import time
-import os
-import sys
-import datetime
-from collections import OrderedDict
 import argparse
+import datetime
+import pathlib
+import sys
+import time
+
 
 def main():
     # parse the command line arguments
@@ -23,7 +23,7 @@ def main():
         inFile = sys.stdin
     else:
         try:
-            inFile = open(args.infile, "r")
+            inFile = pathlib.Path(args.infile).open()
         except:
             print("We could not open %s. Exiting" % ars.infile)
             sys.exit(1)
@@ -39,13 +39,15 @@ def main():
     lcnt = 0
     filebuffersize = 0
     blank_cnt = 0
-    while looper or blank_cnt <= blank_max: # If stdin is set, the blank_cnt will be ignored
+    while (
+        looper or blank_cnt <= blank_max
+    ):  # If stdin is set, the blank_cnt will be ignored
         lcnt += 1
         jsonStr = inFile.readline().strip()
         curepoch = int(time.time())
         # wait for and handle data coming in
         if jsonStr != "":
-            blank_cnt = 0 # If we have data, reset the blank_cnt variable
+            blank_cnt = 0  # If we have data, reset the blank_cnt variable
             if debug:
                 print("Got some data: %s" % jsonStr)
             curtime = datetime.datetime.now()
@@ -56,9 +58,11 @@ def main():
             else:
                 curstore = curhour
             if make_daily_dir == True:
-                if not os.path.isdir(basedir + "/" + curday):
-                    os.mkdir(basedir + "/" + curday)
-                tfname = basedir + "/" + curday + "/" + prefix + curstore + ".json"
+                if not pathlib.Path(basedir + "/" + curday).is_dir():
+                    pathlib.Path(basedir + "/" + curday).mkdir()
+                tfname = (
+                    basedir + "/" + curday + "/" + prefix + curstore + ".json"
+                )
             else:
                 tfname = basedir + "/" + prefix + curstore + ".json"
             if tfname != writefilename:
@@ -73,7 +77,9 @@ def main():
                 writefilename = tfname
 
             if writefile is None:
-                writefile  = open(writefilename, "a",  buffering=filebuffersize)
+                writefile = pathlib.Path(writefilename).open(
+                    "a", buffering=filebuffersize
+                )
             writefile.write(jsonStr + "\n")
             lastwrite = curepoch
             writefile.close()

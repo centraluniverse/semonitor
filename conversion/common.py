@@ -18,8 +18,9 @@ def unwrap_metricsDict(mydict):
         # Also remove an extra level of naming (devices) that I don't really need anymore.
         # TODO: tidy up and delete the removal of "devices" when testing is
         # over.
-        return str(k).replace("\x00", '').replace(" ", "_").replace(
-            "devices", "")
+        return (
+            str(k).replace("\x00", "").replace(" ", "_").replace("devices", "")
+        )
 
     for k, v in mydict.items():
         if "Date" in v.keys():
@@ -33,4 +34,4 @@ def unwrap_metricsDict(mydict):
                     # Silently drop this extra level of naming
                     yield nice(k2), v2
                 else:
-                    yield "{}.{}".format(nice(k), nice(k2)), v2
+                    yield f"{nice(k)}.{nice(k2)}", v2
