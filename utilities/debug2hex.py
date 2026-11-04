@@ -12,14 +12,15 @@
 """Convert a debug log back into a binary data file."""
 
 import binascii
+import pathlib
 import sys
 
-logFile = open(sys.argv[1])
+logFile = pathlib.Path(sys.argv[1]).open()
 try:
-    datafile = open(sys.argv[2], "wb")
+    datafile = pathlib.Path(sys.argv[2]).open("wb")
 except IndexError:
     dataFile = sys.stdout
 
 for line in logFile:
     if line[0:5] == "data:":
-         dataFile.write(binascii.unhexlify(line[5:].replace(" ", "").strip()))
+        dataFile.write(binascii.unhexlify(line[5:].replace(" ", "").strip()))

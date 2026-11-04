@@ -5,6 +5,7 @@ import gzip
 import json
 import logging
 import os
+import pathlib
 import queue
 import select
 import shutil
@@ -13,11 +14,11 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, Optional
+from math import isnan
+from typing import Any
 
 import influxdb
 from dateutil import tz
-from math import isnan
 
 STDIN_TIMEOUT = 1
 DB_ERROR_SLEEP = 30
@@ -51,10 +52,10 @@ class Se2Influx:
         self,
         influx_params: InfluxParams,
         queue_size: int,
-        log_path: Optional[str],
+        log_path: str | None,
         max_log_size: int,
-        local_tz: Optional[str],
-        stat_timer_secs: Optional[int],
+        local_tz: str | None,
+        stat_timer_secs: int | None,
     ) -> None:
 
         self.influx_params = influx_params
@@ -62,7 +63,9 @@ class Se2Influx:
         self.max_log_size = max_log_size
         self.stat_timer_secs = stat_timer_secs
 
-        self.local_tz = tz.gettz(local_tz) if local_tz is not None else tz.tzlocal()
+        self.local_tz = (
+            tz.gettz(local_tz) if local_tz is not None else tz.tzlocal()
+        )
         if self.local_tz is None:
             sys.exit(f"Time-zone not found: {local_tz}")
 
@@ -76,7 +79,6 @@ class Se2Influx:
         block forever or until one of the threads exits (which should only happen
         if they hit an exception)
         """
-
         logging.info("Starting reader & writer threads")
         reader_thread = threading.Thread(target=self.reader, daemon=True)
         reader_thread.setName("reader")
@@ -117,10 +119,13 @@ class Se2Influx:
         """
         try:
             while True:
-                while sys.stdin in select.select([sys.stdin], [], [], STDIN_TIMEOUT)[0]:
+                while (
+                    sys.stdin
+                    in select.select([sys.stdin], [], [], STDIN_TIMEOUT)[0]
+                ):
                     line = sys.stdin.readline()
                     if not line:
-                        raise EndOfFile()
+                        raise EndOfFile
                     self.writer_queue.put(line)
 
                     if self.log_path:
@@ -131,8 +136,8 @@ class Se2Influx:
 
         except EndOfFile:
             logging.info("Reached end of input")
-        except Exception as e:
-            logging.error("Error reading from stdin: %s", e)
+        except Exception:
+            logging.exception("Error reading from stdin")
 
     def writer(self) -> None:
         """
@@ -141,7 +146,6 @@ class Se2Influx:
         the configured retries, we may end up blocking forever on the write if
         the DB is down/unavailable.
         """
-
         logging.info("Connecting to InfluxDB")
         db_client = influxdb.InfluxDBClient(**self.influx_params.__dict__)
 
@@ -150,11 +154,12 @@ class Se2Influx:
             available_dbs = [db["name"] for db in db_client.get_list_database()]
             if self.influx_params.database not in available_dbs:
                 logging.info(
-                    "DB %s missing; attempting to create", self.influx_params.database
+                    "DB %s missing; attempting to create",
+                    self.influx_params.database,
                 )
                 db_client.create_database(self.influx_params.database)
-        except Exception as e:
-            logging.error("Unable to connect to influxdb host or create DB: %s", e)
+        except Exception:
+            logging.exception("Unable to connect to influxdb host or create DB")
             return
 
         data_points_written = 0
@@ -163,7 +168,9 @@ class Se2Influx:
             if self.stat_timer_secs is not None:
                 now = int(time.time())
                 if now > last_stat_print + self.stat_timer_secs:
-                    logging.info("Data points written to DB: %s", data_points_written)
+                    logging.info(
+                        "Data points written to DB: %s", data_points_written
+                    )
                     data_points_written = 0
                     last_stat_print = now
 
@@ -176,8 +183,8 @@ class Se2Influx:
 
             try:
                 se_data = json.loads(line)
-            except json.decoder.JSONDecodeError as e:
-                logging.error("Got bad JSON data; %s -- %s", line, e)
+            except json.decoder.JSONDecodeError:
+                logging.exception("Got bad JSON data; %s", line)
                 continue
 
             data_out = []
@@ -200,13 +207,13 @@ class Se2Influx:
                             }
                         )
 
-            except KeyError as e:
-                logging.error(
-                    "Decoded JSON missing required fields: %s -- %s", se_data, e
+            except KeyError:
+                logging.exception(
+                    "Decoded JSON missing required fields: %s", se_data
                 )
 
-            except DateError as e:
-                logging.error("Error converting dates in JSON: %s -- %s", se_data, e)
+            except DateError:
+                logging.exception("Error converting dates in JSON: %s", se_data)
 
             if not data_out:
                 continue
@@ -215,8 +222,8 @@ class Se2Influx:
                 logging.debug("Writing to influxdb: %s", data_out)
                 db_client.write_points(data_out)
                 data_points_written += len(data_out)
-            except Exception as e:
-                logging.error("Error writing to influx db: %s", e)
+            except Exception:
+                logging.exception("Error writing to influx db")
 
     def logger(self) -> None:
         """
@@ -227,12 +234,11 @@ class Se2Influx:
         handles duplicate data points by overwriting field data, so this should
         be fine)
         """
-
         while True:
             try:
-                log_fh = open(self.log_path, "a")
-            except Exception as e:
-                logging.error("Error opening %s: %s", self.log_path, e)
+                log_fh = pathlib.Path(self.log_path).open("a")
+            except Exception:
+                logging.exception("Error opening %s", self.log_path)
                 return
 
             while True:
@@ -246,8 +252,8 @@ class Se2Influx:
                 try:
                     log_fh.write(line)
                     log_fh.flush()
-                except Exception as e:
-                    logging.error("Error writing to %s: %s", self.log_path, e)
+                except Exception:
+                    logging.exception("Error writing to %s", self.log_path)
                     return
 
                 size = os.stat(self.log_path).st_size
@@ -255,15 +261,14 @@ class Se2Influx:
                     log_fh.close()
                     try:
                         self.rotate_log()
-                    except Exception as e:
-                        logging.error("Failed to rotate file: %s, %s", self.log_path, e)
+                    except Exception:
+                        logging.exception(
+                            "Failed to rotate file: %s", self.log_path
+                        )
                     break
 
     def rotate_log(self) -> None:
-        """
-        Rotate and compress logs once they get too big
-        """
-
+        """Rotate and compress logs once they get too big"""
         ts = datetime.now().strftime("%Y%m%d%H%M%S")
         log_root, sep, log_ext = self.log_path.rpartition(".")
         if not log_root:
@@ -272,11 +277,13 @@ class Se2Influx:
 
         gz_log = f"{log_root}-{ts}{sep}{log_ext}.gz"
 
-        with open(self.log_path, "rb") as f_in:
-            with gzip.open(gz_log, "wb") as f_out:
-                shutil.copyfileobj(f_in, f_out)
+        with (
+            pathlib.Path(self.log_path).open("rb") as f_in,
+            gzip.open(gz_log, "wb") as f_out,
+        ):
+            shutil.copyfileobj(f_in, f_out)
 
-        with open(self.log_path, "w"):
+        with pathlib.Path(self.log_path).open("w"):
             pass
 
     def pop_utc_date(self, data: dict[str, Any]) -> str:
@@ -287,7 +294,6 @@ class Se2Influx:
         our local machine timezone) to a UTC-based string format required by
         python-influxdb
         """
-
         date = data.pop("Date")
         time = data.pop("Time")
 
@@ -311,9 +317,15 @@ def parse_args() -> argparse.Namespace:
     db_args.add_argument(
         "--host", help="hostname to connect to InfluxDB", default="localhost"
     )
-    db_args.add_argument("--port", help="port to connect to InfluxDB", default=8086)
-    db_args.add_argument("--username", help="username to connect as", default="root")
-    db_args.add_argument("--password", help="password of the user", default="root")
+    db_args.add_argument(
+        "--port", help="port to connect to InfluxDB", default=8086
+    )
+    db_args.add_argument(
+        "--username", help="username to connect as", default="root"
+    )
+    db_args.add_argument(
+        "--password", help="password of the user", default="root"
+    )
     db_args.add_argument(
         "--database", help="database name to connect to", default="semonitor"
     )

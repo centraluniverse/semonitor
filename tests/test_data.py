@@ -1200,11 +1200,17 @@ def test_each_limit_accepts_its_bounds_and_flags_the_values_past_them(
             "inverter3", "CosPhi1", se.data.NO_VALUE, id="float-power-factor"
         ),
         pytest.param(
-            "inverter", "Pmax", se.data.NO_VALUE, id="float-pmax",
+            "inverter",
+            "Pmax",
+            se.data.NO_VALUE,
+            id="float-pmax",
             marks=TARGET_NO_NAN,
         ),
         pytest.param(
-            "inverter3", "Pmax", se.data.NO_VALUE, id="float-pmax-3ph",
+            "inverter3",
+            "Pmax",
+            se.data.NO_VALUE,
+            id="float-pmax-3ph",
             marks=TARGET_NO_NAN,
         ),
     ],
@@ -1544,9 +1550,7 @@ def test_optimizers_take_the_largest_rated_optimizer_power_of_all_entries():
     assert sanity_check(
         devices("optimizer", "Eday", 11616.0), build_limits(rated)
     ) == ([], [])
-    assert severities(
-        devices("optimizer", "Eday", 11617.0), rated
-    ) == ["error"]
+    assert severities(devices("optimizer", "Eday", 11617.0), rated) == ["error"]
 
 
 def test_a_rated_inverter_power_alone_leaves_the_optimizers_unscaled():

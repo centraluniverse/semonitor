@@ -26,7 +26,8 @@ def test_golden_data_has_no_implausible_values(run_semonitor, golden, sample):
 
 
 def _reject_constant(name):
-    raise ValueError(f"{name} is not valid JSON, it should be null")
+    msg = f"{name} is not valid JSON, it should be null"
+    raise ValueError(msg)
 
 
 def test_output_has_no_nan(request, run_semonitor, golden, sample):

@@ -1,27 +1,29 @@
 # SolarEdge input data and file management
 
-import serial
+import logging
 import os
+import pathlib
 import stat
 import sys
-import logging
-import se.logutils
+
+import serial
 
 logger = logging.getLogger(__name__)
+
 
 # open serial device
 def openSerial(inFileName, baudRate):
     return serial.Serial(inFileName, baudrate=baudRate)
 
+
 def openInFile(inFileName):
     if inFileName == "stdin":
-        if sys.version_info >= (3,0):
+        if sys.version_info >= (3, 0):
             return sys.stdin.buffer
-        else:
-            return sys.stdin
-    else:
-        # Explicitly specify mode rb to keep Windows happy!
-        return open(inFileName, 'rb')
+        return sys.stdin
+    # Explicitly specify mode rb to keep Windows happy!
+    return pathlib.Path(inFileName).open("rb")
+
 
 # close the data source
 def closeData(dataFile):
@@ -32,7 +34,8 @@ def closeData(dataFile):
 # open the output file if it is specified
 def openOutFile(fileName, writeMode="wb"):
     if fileName:
-        return open(fileName, writeMode)
+        return pathlib.Path(fileName).open(writeMode)
+
 
 # name of the rejects file
 def rejectName(fileName):
@@ -44,6 +47,7 @@ def rejectName(fileName):
     if ext:
         return base + ".rej" + ext
     return fileName + ".rej"
+
 
 # close output files
 def closeOutFiles(recFile, outFile, rejFile):

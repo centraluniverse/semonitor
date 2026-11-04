@@ -633,7 +633,15 @@ BAD_OPT = 0x00000A02  # parsed as "A02"
 def optimizer_record(opt_id, vmod=38.0):
     body = struct.pack(
         se.dataparams.optInFmt,
-        STAMP, 0x73124CBA, 0, 1000, vmod, 37.0, 8.5, 120.0, 40.0,
+        STAMP,
+        0x73124CBA,
+        0,
+        1000,
+        vmod,
+        37.0,
+        8.5,
+        120.0,
+        40.0,
     )
     return struct.pack("<HLH", 0x0000, opt_id, len(body)) + body
 
@@ -807,7 +815,8 @@ def test_the_rej_rec_replays_to_the_same_error_without_strict(run_semonitor):
 
 def implausible_line(stderr):
     (line,) = [
-        text for text in stderr.splitlines()
+        text
+        for text in stderr.splitlines()
         if text.startswith("Implausible values")
     ]
     return line.replace(" (discarded)", "")
@@ -835,12 +844,19 @@ def test_the_o_file_never_gets_a_rejects_file(run_semonitor):
     Path("in.rec").write_bytes(MAGIC + inverter_post({23: 6000.0}))
 
     run = run_semonitor(
-        "-x", "--strict", "--rated-power", "5000",
-        "-r", "out.rec", "-o", "out.json", "in.rec",
+        "-x",
+        "--strict",
+        "--rated-power",
+        "5000",
+        "-r",
+        "out.rec",
+        "-o",
+        "out.json",
+        "in.rec",
     )
 
     assert "(discarded)" in run.stderr
-    assert sorted(p.name for p in Path(".").glob("*.rej*")) == ["out.rej.rec"]
+    assert sorted(p.name for p in Path().glob("*.rej*")) == ["out.rej.rec"]
 
 
 def test_strict_without_r_drops_the_frame_and_writes_no_rejects(run_semonitor):
@@ -850,7 +866,7 @@ def test_strict_without_r_drops_the_frame_and_writes_no_rejects(run_semonitor):
 
     assert "(discarded)" in run.stderr
     assert run.stdout == b""
-    assert not list(Path(".").glob("*.rej*"))
+    assert not list(Path().glob("*.rej*"))
 
 
 # --- readData ----------------------------------------------------------------
@@ -1286,7 +1302,7 @@ def test_sequence_numbers_keep_counting(sm):
 def test_next_sequence_number_fails_when_it_can_not_be_saved(sm):
     Path(sm.SEQ_FILE_NAME).mkdir()
 
-    with pytest.raises(OSError, match=r"seseq\.txt"):
+    with pytest.raises(OSError, match=r"seseq\.dat"):
         sm.nextSeq()
 
 

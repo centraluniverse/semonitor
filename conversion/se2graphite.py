@@ -2,11 +2,13 @@
 
 # send SolarEdge performance metrics to Graphite
 
-import json
 import getopt
-import time
-import sys
+import json
+import pathlib
 import socket
+import sys
+import time
+
 from common import unwrap_metricsDict
 
 try:
@@ -31,12 +33,12 @@ base = ""
 hostName = "localhost"
 port = 2003
 devices = ["inverters", "optimizers"]
-delay = .1
+delay = 0.1
 
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "b:h:p:")
 try:
-    inFile = open(args[0])
+    inFile = pathlib.Path(args[0]).open()
 except:
     inFile = sys.stdin
 for opt in opts:
@@ -59,18 +61,32 @@ if __name__ == "__main__":
                 (year, month, day) = devAttrs["Date"].split("-")
                 (hour, minute, second) = devAttrs["Time"].split(":")
             except KeyError:
-                log("Date or Time is missing or incorrectly formatted for this set of metrics"
-                    )
-                (year, month, day, hour, minute, second) = (1970, 1, 1, 0,
-                                                            1, 1)
+                log(
+                    "Date or Time is missing or incorrectly formatted for this set of metrics"
+                )
+                (year, month, day, hour, minute, second) = (1970, 1, 1, 0, 1, 1)
             # Set the dst parameter in mktime to -1, so that the system determines whether dst is in effect!
             # Without this, when dst is in effect, the timeStamp is 3600 seconds into the future!
-            timeStamp = time.mktime((int(year), int(month),
-                                     int(day), int(hour), int(minute),
-                                     int(second), 0, 0, -1))
+            timeStamp = time.mktime(
+                (
+                    int(year),
+                    int(month),
+                    int(day),
+                    int(hour),
+                    int(minute),
+                    int(second),
+                    0,
+                    0,
+                    -1,
+                )
+            )
             # Treat every attribute as a metric - except for non-numeric ones!
             for devAttr in devAttrs.keys():
-                if devAttr != "Date" and devAttr != "Time" and devAttr != 'Undeciphered_data':
+                if (
+                    devAttr != "Date"
+                    and devAttr != "Time"
+                    and devAttr != "Undeciphered_data"
+                ):
                     try:
                         # Weed out attributes with non numeric values (Graphite does this too, but why clog the network?)
                         test = float(devAttrs[devAttr])
@@ -78,10 +94,8 @@ if __name__ == "__main__":
                             # It's a NaN!
                             pass
                         else:
-                            fullName = "{}{}.{}".format(
-                                base, baseName, devAttr)
-                            metric = "{} {} {}\n".format(
-                                fullName, str(devAttrs[devAttr]), timeStamp)
+                            fullName = f"{base}{baseName}.{devAttr}"
+                            metric = f"{fullName} {devAttrs[devAttr]!s} {timeStamp}\n"
                             graphiteSocket.send(metric)
                             time.sleep(delay)
                     except ValueError:
