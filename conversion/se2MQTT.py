@@ -68,4 +68,4 @@ while True:
         mqttc.publish(topic, json.dumps(stateDict))
         mqttc.disconnect()
     except Exception as ex:
-        print(f"MQTT Exception: {ex}")
+        sys.stderr.write(f"MQTT Exception: {ex}\n")
