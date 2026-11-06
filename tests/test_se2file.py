@@ -163,7 +163,7 @@ def test_waiting_forever_on_a_file_is_refused_with_a_warning(
 ) -> None:
     args = getargs("-b", "out", "-w", "in.json")
 
-    assert "Warning" in capsys.readouterr().out
+    assert "Warning" in capsys.readouterr().err
     assert args.infile == "in.json"
 
 
@@ -172,7 +172,7 @@ def test_waiting_forever_on_stdin_gives_no_warning(
 ) -> None:
     getargs("-b", "out", "-w")
 
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().err == ""
 
 
 def test_unknown_options_are_refused(getargs: Callable[..., Any]) -> None:
@@ -459,7 +459,7 @@ def test_a_file_that_cannot_be_opened_is_reported_and_ends_with_one(
 
     assert se2file("-b", "out", "missing.json") == 1
 
-    assert "missing.json" in capsys.readouterr().out
+    assert "missing.json" in capsys.readouterr().err
 
 
 def test_a_missing_base_directory_is_an_error_not_silently_ignored(
