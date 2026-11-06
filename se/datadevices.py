@@ -319,7 +319,7 @@ class ParseDevice(dict[str, Any]):
                     hypothesis,
                     "is not True",
                 ]
-                logging.warning(" ".join(msg))
+                logger.warning(" ".join(msg))
 
     def wrap_in_ids(self) -> dict[str, Any]:
         """
