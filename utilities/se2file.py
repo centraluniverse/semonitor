@@ -25,7 +25,7 @@ def main():
         try:
             inFile = pathlib.Path(args.infile).open()
         except:
-            print("We could not open %s. Exiting" % args.infile)
+            print(f"We could not open {args.infile}. Exiting")
             sys.exit(1)
         # We always set looper = False for files, even if the args set it to true.
         looper = False
@@ -49,7 +49,7 @@ def main():
         if jsonStr != "":
             blank_cnt = 0  # If we have data, reset the blank_cnt variable
             if debug:
-                print("Got some data: %s" % jsonStr)
+                print(f"Got some data: {jsonStr}")
             curtime = datetime.datetime.now()
             curday = curtime.strftime("%Y-%m-%d")
             curhour = curtime.strftime("%Y-%m-%d-%H")
@@ -88,7 +88,7 @@ def main():
         # Let's not leave output files open if we haven't seen data in a while
         if curepoch - lastwrite > openfilesecs:
             if debug:
-                print("No data for %s seconds, closing file" % openfilesecs)
+                print(f"No data for {openfilesecs} seconds, closing file")
             if writefile is not None:
                 writefile.close()
                 writefile = None
@@ -99,7 +99,7 @@ def main():
             if debug:
                 curtime = datetime.datetime.now()
                 curstr = curtime.strftime("%Y-%m-%d-%H:%m:%s")
-                print("Looped %s times at %s" % (lreport, curstr))
+                print(f"Looped {lreport} times at {curstr}")
 
 
 def getargs():
