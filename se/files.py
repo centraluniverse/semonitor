@@ -33,6 +33,7 @@ def closeData(dataFile):
 def openOutFile(fileName, writeMode="wb"):
     if fileName:
         return pathlib.Path(fileName).open(writeMode)
+    return None
 
 
 # name of the rejects file
