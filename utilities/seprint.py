@@ -44,43 +44,22 @@ with inFile:
             for inverter in sorted(inDict["inverters"].keys()):
                 invDict = inDict["inverters"][inverter]
                 print(
-                    "  "
-                    + invDict["Date"]
-                    + " "
-                    + invDict["Time"]
-                    + " "
-                    + inverter
-                    + " "
-                    + "Eday:%9.2f" % invDict["Eday"]
-                    + " "
-                    + "Pac:%7.2f" % invDict["Pac"]
-                    + " "
-                    + "Vac:%6.2f" % invDict["Vac"]
+                    f"  {invDict['Date']} {invDict['Time']} {inverter}"
+                    f" Eday:{invDict['Eday']:9.2f}"
+                    f" Pac:{invDict['Pac']:7.2f}"
+                    f" Vac:{invDict['Vac']:6.2f}"
                 )
         if inDict["optimizers"] != {}:
             print("Optimizers")
             for optimizer in sorted(inDict["optimizers"].keys()):
                 optDict = inDict["optimizers"][optimizer]
                 print(
-                    "  "
-                    + optDict["Date"]
-                    + " "
-                    + optDict["Time"]
-                    + " "
-                    + optimizer
-                    + " "
-                    + "Eday:%7.2f" % optDict["Eday"]
+                    f"  {optDict['Date']} {optDict['Time']} {optimizer}"
+                    f" Eday:{optDict['Eday']:7.2f}"
                 )
         if inDict["events"] != {}:
             print("Events")
             for event in sorted(inDict["events"].keys()):
                 eventDict = inDict["events"][event]
-                print(
-                    "  "
-                    + eventDict["Date"]
-                    + " "
-                    + eventDict["Time"]
-                    + " "
-                    + event
-                )
+                print(f"  {eventDict['Date']} {eventDict['Time']} {event}")
         jsonStr = inFile.readline()
