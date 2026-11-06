@@ -324,7 +324,7 @@ def devDataDict(
         devDict["Date"] = formatDateStamp(itemValues[0])
         devDict["Time"] = formatTimeStamp(itemValues[0])
     except Exception as ex:
-        logger.info("Invalid timestamp: " + str(itemValues[0]) + " " + str(ex))
+        logger.info("Invalid timestamp: %s %s", itemValues[0], ex)
         devDict["Date"] = "invalid"
         devDict["Time"] = "invalid"
     devDict["ID"] = seId
@@ -367,7 +367,7 @@ def formatDateTime(timeStamp: int) -> str:
     except ValueError:
         return "".join(x.encode("hex") for x in struct.pack("<L", timeStamp))  # type: ignore[attr-defined]  # idem
     except Exception as ex:
-        logger.info("Invalid timestamp: " + str(timeStamp) + " " + str(ex))
+        logger.info("Invalid timestamp: %s %s", timeStamp, ex)
         return "invalid"
 
 
