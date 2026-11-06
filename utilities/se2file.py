@@ -53,11 +53,8 @@ def main():
             curtime = datetime.datetime.now()
             curday = curtime.strftime("%Y-%m-%d")
             curhour = curtime.strftime("%Y-%m-%d-%H")
-            if store_daily == True:
-                curstore = curday
-            else:
-                curstore = curhour
-            if make_daily_dir == True:
+            curstore = curday if store_daily else curhour
+            if make_daily_dir:
                 if not pathlib.Path(basedir + "/" + curday).is_dir():
                     pathlib.Path(basedir + "/" + curday).mkdir()
                 tfname = (
@@ -174,7 +171,7 @@ def getargs():
     )
 
     defargs = parser.parse_args()
-    if defargs.looper == True and defargs.infile != "stdin":
+    if defargs.looper and defargs.infile != "stdin":
         sys.stdout.write(
             "Warning: wait forever (-w) only applies to stdin, "
             "not waiting for more data from the infile\n"
