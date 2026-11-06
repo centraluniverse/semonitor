@@ -68,5 +68,5 @@ with inFile:
             mqttc.connect(server)
             mqttc.publish(topic, json.dumps(stateDict))
             mqttc.disconnect()
-        except Exception:
-            print("MQTT Exception: " + str(ex))
+        except Exception as ex:
+            print(f"MQTT Exception: {ex}")
