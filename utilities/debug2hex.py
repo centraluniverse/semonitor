@@ -19,7 +19,7 @@ logFile = pathlib.Path(sys.argv[1]).open()
 try:
     datafile = pathlib.Path(sys.argv[2]).open("wb")
 except IndexError:
-    dataFile = sys.stdout
+    dataFile = sys.stdout.buffer
 
 for line in logFile:
     if line[0:5] == "data:":
