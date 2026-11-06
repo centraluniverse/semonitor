@@ -111,7 +111,7 @@ class Pickle2Graphite(list[tuple[str, tuple[float, str]]]):
                 )
             )
             # Treat every attribute as a metric - except for non-numeric ones!
-            for devAttr in devAttrs.keys():
+            for devAttr in devAttrs:
                 if (
                     devAttr != "Date"
                     and devAttr != "Time"
