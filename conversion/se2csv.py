@@ -73,7 +73,7 @@ if __name__ == "__main__":
             devName, devId = baseName.split(".", 1)
             if devName not in devsFile:
                 devsFileName = f"{args.prefix}.{devName}.csv"
-                itemNames = ["__Identifier__"] + sorted(devAttrs.keys())
+                itemNames = ["__Identifier__", *sorted(devAttrs.keys())]
                 devsFile[devName] = csv.DictWriter(
                     pathlib.Path(devsFileName).open(
                         "a" if args.append else "w"
