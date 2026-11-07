@@ -1183,7 +1183,7 @@ def severities(msg_data, rated=None):
 
 
 def edge_cases():
-    for kind, rules in se.data.LIMITS.items():
+    for kind, rules in se.dataparams.LIMITS.items():
         for field, rule in rules.items():
             if rule.warn_lo is None and rule.warn_hi is None:
                 for value in (rule.lo, rule.hi):
@@ -1212,15 +1212,20 @@ def test_each_limit_accepts_its_bounds_and_flags_the_values_past_them(
 @pytest.mark.parametrize(
     ("kind", "field", "value"),
     [
-        pytest.param("inverter", "Vdc", se.data.NO_VALUE, id="float-vdc"),
-        pytest.param("inverter3", "Vdc", se.data.NO_VALUE, id="float-vdc-3ph"),
+        pytest.param("inverter", "Vdc", se.dataparams.NO_VALUE, id="float-vdc"),
         pytest.param(
-            "inverter3", "CosPhi1", se.data.NO_VALUE, id="float-power-factor"
+            "inverter3", "Vdc", se.dataparams.NO_VALUE, id="float-vdc-3ph"
+        ),
+        pytest.param(
+            "inverter3",
+            "CosPhi1",
+            se.dataparams.NO_VALUE,
+            id="float-power-factor",
         ),
         pytest.param(
             "inverter",
             "Pmax",
-            se.data.NO_VALUE,
+            se.dataparams.NO_VALUE,
             id="float-pmax",
             marks=TARGET_NO_NAN,
         ),
@@ -1231,9 +1236,9 @@ def test_no_value_is_accepted(kind, field, value):
 
 
 def test_no_value_is_minus_float32_max():
-    assert se.data.NO_VALUE == -3.4028234663852886e38
-    assert math.isfinite(se.data.NO_VALUE)
-    bits = struct.unpack("<I", struct.pack("<f", se.data.NO_VALUE))[0]
+    assert se.dataparams.NO_VALUE == -3.4028234663852886e38
+    assert math.isfinite(se.dataparams.NO_VALUE)
+    bits = struct.unpack("<I", struct.pack("<f", se.dataparams.NO_VALUE))[0]
     assert bits == 0xFF7FFFFF
 
 
@@ -1253,7 +1258,7 @@ def test_inf_is_rejected_in_a_field_that_accepts_no_value(value):
 
 
 def test_no_value_is_rejected_in_a_field_without_it():
-    msg_data = devices("inverter", "Freq", se.data.NO_VALUE)
+    msg_data = devices("inverter", "Freq", se.dataparams.NO_VALUE)
 
     assert severities(msg_data) == ["error"]
 
@@ -1288,7 +1293,11 @@ def test_frequency_warns_outside_40_to_70_and_errors_outside_0_to_110(
         ("inverter", "Pac", -14_000.0, None),
         ("inverter", "Pac", 14_001.0, "error"),
         pytest.param(
-            "inverter", "Pmax", se.data.NO_VALUE, None, marks=TARGET_NO_NAN
+            "inverter",
+            "Pmax",
+            se.dataparams.NO_VALUE,
+            None,
+            marks=TARGET_NO_NAN,
         ),
         ("inverter", "Pmax", 14_001.0, "error"),
         ("inverter", "Pavg", 14_001.0, "error"),
@@ -1365,7 +1374,7 @@ def test_the_limits_depend_on_the_presence_of_vac1():
     ],
 )
 def test_every_limit_is_of_a_decoded_or_derived_field(kind, items):
-    assert set(se.data.LIMITS[kind]) <= set(items) | {"Pavg", "Sac"}
+    assert set(se.dataparams.LIMITS[kind]) <= set(items) | {"Pavg", "Sac"}
 
 
 # --- derived values ----------------------------------------------------------
@@ -1632,9 +1641,9 @@ def test_limits_without_a_rated_power_are_the_absolute_limits():
     se.data.set_limits({})
 
     assert se.data.limits == {
-        "inverter": {None: se.data.LIMITS["inverter"]},
-        "inverter3": {None: se.data.LIMITS["inverter3"]},
-        "optimizer": {None: se.data.LIMITS["optimizer"]},
+        "inverter": {None: se.dataparams.LIMITS["inverter"]},
+        "inverter3": {None: se.dataparams.LIMITS["inverter3"]},
+        "optimizer": {None: se.dataparams.LIMITS["optimizer"]},
     }
 
 
