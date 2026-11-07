@@ -8,7 +8,11 @@
 ## There are a few configuration parameters.
 ## Originally sourced from the gist at https://gist.github.com/marcelom/4218010
 
+import logging
+import pathlib
 import sys
+
+import SocketServer
 
 LOG_DIR = "logFiles"
 LOG_FILE = f"{LOG_DIR}/syslog.log"
@@ -17,11 +21,6 @@ HOST, PORT = "0.0.0.0", 514
 #
 # NO USER SERVICEABLE PARTS BELOW HERE...
 #
-
-import logging
-import pathlib
-
-import SocketServer
 
 if not pathlib.Path(LOG_DIR).is_dir():
     pathlib.Path(LOG_DIR).mkdir()
