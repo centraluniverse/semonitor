@@ -3,7 +3,7 @@ import runpy
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Self
 
 import pytest
 
@@ -19,6 +19,12 @@ class Input:
     def __init__(self, lines: list[str]) -> None:
         self.lines = list(lines)
 
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> Literal[False]:
+        return False
+
     def readline(self) -> str:
         if not self.lines:
             raise InputExhausted
@@ -32,6 +38,13 @@ pytestmark = pytest.mark.usefixtures("no_waiting")
 @pytest.fixture
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+
+@pytest.fixture(autouse=True)
+def conversion_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A script finds its common.py next to itself, runpy does not add that.
+    monkeypatch.syspath_prepend(str(CONVERSION))
+    monkeypatch.delitem(sys.modules, "common", raising=False)
 
 
 def run_se2state(

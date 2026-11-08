@@ -97,6 +97,13 @@ def broker(monkeypatch: pytest.MonkeyPatch) -> Any:
     return FakeClient
 
 
+@pytest.fixture(autouse=True)
+def conversion_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A script finds its common.py next to itself, runpy does not add that.
+    monkeypatch.syspath_prepend(str(CONVERSION))
+    monkeypatch.delitem(sys.modules, "common", raising=False)
+
+
 def run_se2mqtt(
     monkeypatch: pytest.MonkeyPatch, lines: list[str], *args: Any
 ) -> list[FakeClient]:
