@@ -20,21 +20,18 @@
 
 import getopt
 import json
-import pathlib
 import sys
 import time
 
 import paho.mqtt.client as mqtt
+from common import open_input
 
 # state values
 stateDict = {"inverters": {}, "optimizers": {}}
 
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "c:u:p:s:t:")
-try:
-    inFile = pathlib.Path(args[0]).open()
-except:
-    inFile = sys.stdin
+inFile = open_input(args)
 for opt in opts:
     if opt[0] == "-c":
         clientid = opt[1]
