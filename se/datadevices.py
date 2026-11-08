@@ -32,7 +32,7 @@ import binascii
 import logging
 import struct
 import time
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -89,14 +89,14 @@ class ParseDevice(dict[str, Any]):
     # (within the subclass that needs it) than to develop a completely new "syntax" for describing derivations!
     # see the codeDerivations method in the subclasses of ParseDevice for examples.
 
-    _derivn: list[list[Any]] = [
+    _derivn: ClassVar[list[list[Any]]] = [
         # [paramName, paramDefault, out (to CSV) True or False, comment]
     ]
 
     # HYPOTHESES, optional, list of (valid Python) expressions which I expect to be always true.
     # Useful for generating debug alerts in the event of "new" unexpected values appearing in data items.
     # See ParseDevice_0x0030 for an example.
-    _hypotheses: list[str] = []
+    _hypotheses: ClassVar[list[str]] = []
 
     def __new__(cls, data: bytes, explorer: bool = False) -> Self:
         # Some fancy footwork so that I can always start to create a ParseDevice, but actually get a subclass which is
@@ -524,7 +524,7 @@ class ParseDevice_0x0030(ParseDevice):
         ],
     ]
 
-    _hypotheses: list[str] = [
+    _hypotheses: ClassVar[list[str]] = [
         "abs(self['AlwaysZero_40_float']) < 10**25",
         "abs(self['AlwaysZero_48_float']) < 10**25",
         "abs(self['AlwaysZero_66_float']) < 10**25",
@@ -778,11 +778,11 @@ class ParseDevice_0x0022(ParseDevice):
         ],
     ]
 
-    _derivn: list[list[Any]] = [
+    _derivn: ClassVar[list[list[Any]]] = [
         # [paramName, paramDefault, out (to CSV) True or False, comment]
     ]
 
-    _hypotheses: list[str] = [
+    _hypotheses: ClassVar[list[str]] = [
         "self['AlwaysZero_off10_int2'] == 0",
         "self['AlwaysZero_off18_int2'] == 0",
         "self['AlwaysZero_off26_int2'] == 0",
@@ -857,7 +857,7 @@ class ParseDevice_Explorer(ParseDevice):
     _devName = "explore"
     devType = f"{_devName}_{_dev:#06x}"
     defn: Sequence[list[Any]] = []
-    _itemNames: list[str] = ["seType", "seId", "devLen", "devType"]
+    _itemNames: ClassVar[list[str]] = ["seType", "seId", "devLen", "devType"]
     _defnLen = 0
 
     def parseDevTable(self, data: bytes) -> None:
