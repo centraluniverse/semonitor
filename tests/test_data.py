@@ -807,8 +807,8 @@ def test_format_date_time_of_an_invalid_stamp_is_invalid(
 ) -> None:
     caplog.set_level("INFO")
 
-    assert se.data.formatDateTime(stamp) == "invalid"
-    assert caplog.messages[0].startswith(f"Invalid time stamp: {stamp} ")
+    assert se.data.formatDateTime(stamp) == "invalid"  # type: ignore[arg-type]  # a wrong type is the test
+    assert caplog.messages[0].startswith(f"Invalid timestamp: {stamp} ")
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #38")
@@ -840,7 +840,7 @@ def test_dev_data_dict_of_an_invalid_stamp_has_invalid_date_and_time(
         "ID": "ABC",
         "One": 5,
     }
-    assert caplog.messages[0].startswith(f"Invalid time stamp: {2**70} ")
+    assert caplog.messages[0].startswith(f"Invalid timestamp: {2**70} ")
 
 
 # Writing the data.
@@ -1151,7 +1151,7 @@ def test_format_date_time_logs_the_reason_for_an_invalid_stamp(
 
     assert se.data.formatDateTime(stamp) == "invalid"  # type: ignore[arg-type]  # a wrong type is the test
 
-    assert caplog.messages == [f"Invalid time stamp: {stamp} {raised.value}"]
+    assert caplog.messages == [f"Invalid timestamp: {stamp} {raised.value}"]
 
 
 def test_dev_data_dict_logs_the_reason_for_an_invalid_stamp(
@@ -1163,7 +1163,7 @@ def test_dev_data_dict_logs_the_reason_for_an_invalid_stamp(
 
     se.data.devDataDict("ABC", ["Date", "Time", "ID", "One"], [2**70, 5])
 
-    assert caplog.messages == [f"Invalid time stamp: {2**70} {raised.value}"]
+    assert caplog.messages == [f"Invalid timestamp: {2**70} {raised.value}"]
 
 
 @pytest.fixture(autouse=True)
