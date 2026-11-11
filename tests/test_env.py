@@ -864,21 +864,21 @@ def test_semonitor_exits_with_2_on_bad_arguments(run_semonitor, argv, message):
 
 HELP_FRAGMENTS = [
     "Parse Solaredge data to extract inverter and optimizer telemetry",
-    "datasource Input filename or serial port (default: stdin)",
+    "datasource input filename or serial port (default: stdin)",
     "-h, --help show this help message and exit",
     "-a append to output file if the file exists (default: False)",
     "-b BAUDRATE baud rate for serial data source (default: 115200)",
     "-c COMMANDS send the specified command functions (default: [])",
-    "-d LOGFILE where to write log messages. either a file name or one of "
-    "['stderr', 'syslog'] (default: stderr)",
-    "-f wait for appended data as the input file grows (as in tail -f) "
+    "-d LOGFILE Where to write log messages: either a file name or one of "
+    "['stderr', 'syslog']. (default: stderr)",
+    "-f Wait for appended data as the input file grows (as in tail -f). "
     "(default: False)",
-    "-m function as a RS485 master (default: False)",
-    "-o OUTFILE write performance data to the specified file in JSON format "
-    "(default: stdout) (default: stdout)",
+    "-m function as an RS485 master (default: False)",
+    "-o OUTFILE Write performance data to the specified file in JSON format "
+    "(default: stdout). (default: stdout)",
     "-r RECORD file to record all incoming and outgoing messages to "
     "(default: None)",
-    "-s SLAVES comma delimited list of SolarEdge slave inverter IDs "
+    "-s SLAVES comma-delimited list of SolarEdge slave inverter IDs "
     "(default: [])",
     "-t {2,4} serial data source type (2=RS232, 4=RS485) (default: None)",
     "-v verbose output (default: 0)",
