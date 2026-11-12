@@ -29,10 +29,10 @@ MAX_RATED_POWER_OPTIMIZER = 5000
 RunMode = namedtuple(
     "RunMode",
     (
-        "serialDevice",  # boolean
-        "serialType",  # serial device type: "2" or "4"
-        "passiveMode",  # boolean
-        "masterMode",  # boolean
+        "serial_device",  # boolean
+        "serial_type",  # serial device type: "2" or "4"
+        "passive_mode",  # boolean
+        "master_mode",  # boolean
         "following",  # boolean
     ),
 )
@@ -142,8 +142,8 @@ def validated_rated_power(rated_str):
             if not re.match(r"^[0-9a-fA-F]+$", inv_id):
                 msg = f"Invalid inverter ID: {inv_id}"
                 raise argparse.ArgumentTypeError(msg)
-            # the form the decoded frames carry, see parseId
-            inv_id = se.data.parseId(int(inv_id, 16))
+            # the form the decoded frames carry, see parse_id
+            inv_id = se.data.parse_id(int(inv_id, 16))
         else:
             inv_id = None
         watts_str, sep, opt_str = power_str.partition(":")
@@ -423,7 +423,7 @@ def _log_arguments(args):
         logger.info("%s: %s", k, value)
 
 
-def getArgs():
+def get_args():
     """
     Get the arguments from the command line, or argv, and validate them.
 
