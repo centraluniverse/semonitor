@@ -32,7 +32,7 @@ def open_input(args: list[str]) -> TextIO:
         sys.exit(f"{sys.argv[0]}: {ex}")
 
 
-def unwrap_metricsDict(
+def unwrap_metrics_dict(
     mydict: dict[str, Any],
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """
@@ -69,7 +69,7 @@ def unwrap_metricsDict(
         if "Date" in v:
             yield nice(k), v
         else:
-            for k2, v2 in unwrap_metricsDict(v):
+            for k2, v2 in unwrap_metrics_dict(v):
                 if len(nice(k2)) == 0:
                     # Silently drop this extra level of naming
                     yield nice(k), v2

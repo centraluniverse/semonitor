@@ -15,21 +15,21 @@ import se.commands
 import se.logutils
 from se.datadevices import ParseDevice, merge_update
 from se.dataparams import (
-    eventIdx,
-    eventInFmt,
-    eventItems,
-    inv3PhIdx,
-    inv3PhInFmt,
-    inv3PhInFmtLen,
-    inv3PhItems,
-    invIdx,
-    invInFmt,
-    invInFmtLen,
-    invItems,
-    optIdx,
-    optInFmt,
-    optInFmtLen,
-    optItems,
+    EVENT_IDX,
+    EVENT_IN_FMT,
+    EVENT_ITEMS,
+    INV_3PH_IDX,
+    INV_3PH_IN_FMT,
+    INV_3PH_IN_FMT_LEN,
+    INV_3PH_ITEMS,
+    INV_IDX,
+    INV_IN_FMT,
+    INV_IN_FMT_LEN,
+    INV_ITEMS,
+    OPT_IDX,
+    OPT_IN_FMT,
+    OPT_IN_FMT_LEN,
+    OPT_ITEMS,
 )
 
 if TYPE_CHECKING:
@@ -69,7 +69,7 @@ NO_ARGUMENTS = frozenset(
 )
 
 
-def parseData(function: int, data: bytes) -> Any:
+def parse_data(function: int, data: bytes) -> Any:
     """
     Decode the payload of a protocol message.
 
@@ -95,7 +95,7 @@ def parseData(function: int, data: bytes) -> Any:
     return parsed
 
 
-def parseEnergyStats(data: bytes) -> dict[str, Any]:
+def parse_energy_stats(data: bytes) -> dict[str, Any]:
     """
     Decode energy statistics: today, month, year, total energy, and time.
 
@@ -106,17 +106,17 @@ def parseEnergyStats(data: bytes) -> dict[str, Any]:
         A dict with the "Eday", "Emon", "Eyear" and "Etot" energies, and the
         "Time1" time as a string.
     """
-    (Eday, Emon, Eyear, Etot, Time1) = struct.unpack("<ffffL", data[0:20])
+    (eday, emon, eyear, etot, time1) = struct.unpack("<ffffL", data[0:20])
     return {
-        "Eday": Eday,
-        "Emon": Emon,
-        "Eyear": Eyear,
-        "Etot": Etot,
-        "Time1": formatDateTime(Time1),
+        "Eday": eday,
+        "Emon": emon,
+        "Eyear": eyear,
+        "Etot": etot,
+        "Time1": format_date_time(time1),
     }
 
 
-def parseParam(data: bytes) -> dict[str, Any]:
+def parse_param(data: bytes) -> dict[str, Any]:
     """
     Decode a single 16-bit little-endian parameter.
 
@@ -131,7 +131,7 @@ def parseParam(data: bytes) -> dict[str, Any]:
     return {"param": param}
 
 
-def parseVersion(data: bytes) -> dict[str, Any]:
+def parse_version(data: bytes) -> dict[str, Any]:
     """
     Decode a version as a "major.minor" string with 4-digit parts.
 
@@ -147,7 +147,7 @@ def parseVersion(data: bytes) -> dict[str, Any]:
     return {"version": version}
 
 
-def formatParam(param: int) -> bytes:
+def format_param(param: int) -> bytes:
     """
     Pack a 16-bit parameter as little-endian bytes.
 
@@ -160,7 +160,7 @@ def formatParam(param: int) -> bytes:
     return struct.pack("<H", param)
 
 
-def parseOffsetLength(data: bytes) -> dict[str, Any]:
+def parse_offset_length(data: bytes) -> dict[str, Any]:
     """
     Decode a 32-bit offset and length, and keep the rest as the data.
 
@@ -177,7 +177,7 @@ def parseOffsetLength(data: bytes) -> dict[str, Any]:
     return {"offset": offset, "length": length, "data": data[8:]}
 
 
-def parseLong(data: bytes) -> dict[str, Any]:
+def parse_long(data: bytes) -> dict[str, Any]:
     """
     Decode a single 32-bit little-endian parameter.
 
@@ -192,7 +192,7 @@ def parseLong(data: bytes) -> dict[str, Any]:
     return {"param": param}
 
 
-def formatLong(param: int) -> bytes:
+def format_long(param: int) -> bytes:
     """
     Pack a 32-bit parameter as little-endian bytes.
 
@@ -205,7 +205,7 @@ def formatLong(param: int) -> bytes:
     return struct.pack("<L", param)
 
 
-def parseValueType(data: bytes) -> dict[str, Any]:
+def parse_value_type(data: bytes) -> dict[str, Any]:
     """
     Decode a 32-bit value followed by a 16-bit type.
 
@@ -215,27 +215,27 @@ def parseValueType(data: bytes) -> dict[str, Any]:
     Returns:
         A dict with the "value" and the "type".
     """
-    (value, dataType) = struct.unpack("<LH", data)
+    (value, data_type) = struct.unpack("<LH", data)
     logger.data("value:     %08x", value)
-    logger.data("type:      %04x", dataType)
-    return {"value": value, "type": dataType}
+    logger.data("type:      %04x", data_type)
+    return {"value": value, "type": data_type}
 
 
-def formatValueType(value: int, dataType: int) -> bytes:
+def format_value_type(value: int, data_type: int) -> bytes:
     """
     Pack a value and a data type as little-endian bytes.
 
     Args:
         value: The value to pack.
-        dataType: The data type to pack.
+        data_type: The data type to pack.
 
     Returns:
         The packed bytes.
     """
-    return struct.pack("<HL", value, dataType)
+    return struct.pack("<HL", value, data_type)
 
 
-def parseParamValue(data: bytes) -> dict[str, Any]:
+def parse_param_value(data: bytes) -> dict[str, Any]:
     """
     Decode a 16-bit parameter followed by a 32-bit value.
 
@@ -251,7 +251,7 @@ def parseParamValue(data: bytes) -> dict[str, Any]:
     return {"param": param, "value": value}
 
 
-def formatParamValue(param: int, value: int) -> bytes:
+def format_param_value(param: int, value: int) -> bytes:
     """
     Pack a 16-bit parameter and a 32-bit value as little-endian bytes.
 
@@ -265,7 +265,7 @@ def formatParamValue(param: int, value: int) -> bytes:
     return struct.pack("<HL", param, value)
 
 
-def parseTime(data: bytes) -> dict[str, Any]:
+def parse_time(data: bytes) -> dict[str, Any]:
     """
     Decode a Unix time and a signed time zone offset in seconds.
 
@@ -275,27 +275,27 @@ def parseTime(data: bytes) -> dict[str, Any]:
     Returns:
         A dict with the "time" and the "tz" offset.
     """
-    (timeValue, tzOffset) = struct.unpack("<Ll", data)
-    logger.data("time:      %s", time.asctime(time.gmtime(timeValue)))
-    logger.data("tz:        UTC%+d", tzOffset / 60 / 60)
-    return {"time": timeValue, "tz": tzOffset}
+    (time_value, tz_offset) = struct.unpack("<Ll", data)
+    logger.data("time:      %s", time.asctime(time.gmtime(time_value)))
+    logger.data("tz:        UTC%+d", tz_offset / 60 / 60)
+    return {"time": time_value, "tz": tz_offset}
 
 
-def formatTime(timeValue: int, tzOffset: int) -> bytes:
+def format_time(time_value: int, tz_offset: int) -> bytes:
     """
     Pack a Unix time and a signed time zone offset as bytes.
 
     Args:
-        timeValue: The Unix time to pack.
-        tzOffset: The time zone offset in seconds to pack.
+        time_value: The Unix time to pack.
+        tz_offset: The time zone offset in seconds to pack.
 
     Returns:
         The packed bytes.
     """
-    return struct.pack("<Ll", timeValue, tzOffset)
+    return struct.pack("<Ll", time_value, tz_offset)
 
 
-def parseStatus(data: bytes) -> dict[str, Any]:
+def parse_status(data: bytes) -> dict[str, Any]:
     """
     Log the status data as a hex dump, and return a status of 0.
 
@@ -313,7 +313,7 @@ def parseStatus(data: bytes) -> dict[str, Any]:
     return {"status": 0}
 
 
-def parseDeviceData(data: bytes) -> dict[str, Any]:
+def parse_device_data(data: bytes) -> dict[str, Any]:
     """
     Parse the devices in the payload of a performance data message.
 
@@ -325,225 +325,239 @@ def parseDeviceData(data: bytes) -> dict[str, Any]:
         A dict with "inverters", "optimizers" and "events" keys, and the
         attributes of any other devices.
     """
-    devHdrLen = 8
-    invDict: dict[str, Any] = {}
-    optDict: dict[str, Any] = {}
-    eventDict: dict[str, Any] = {}
+    dev_hdr_len = 8
+    inv_dict: dict[str, Any] = {}
+    opt_dict: dict[str, Any] = {}
+    event_dict: dict[str, Any] = {}
     # Add a master dictionary, to store anything parsed by ParseDevice,
-    # indexed by the `devType`
-    devsDict: dict[str, Any] = {}
+    # indexed by the `dev_type`
+    devs_dict: dict[str, Any] = {}
 
-    dataPtr = 0
-    while dataPtr < len(data):
+    data_ptr = 0
+    while data_ptr < len(data):
         # device header
-        (seType, seId, devLen) = struct.unpack(
-            "<HLH", data[dataPtr : dataPtr + devHdrLen]
+        (se_type, se_id, dev_len) = struct.unpack(
+            "<HLH", data[data_ptr : data_ptr + dev_hdr_len]
         )
-        seId = parseId(seId)
-        dataPtr += devHdrLen
+        se_id = parse_id(se_id)
+        data_ptr += dev_hdr_len
         # device data
-        if seType == DEVICE_OPTIMIZER_P_SERIES_V1:
-            optDict[seId] = parsePSeriesV1OptData(
-                seId, optItems, data[dataPtr : dataPtr + devLen]
+        if se_type == DEVICE_OPTIMIZER_P_SERIES_V1:
+            opt_dict[se_id] = parse_optimizer_p_series_v1_data(
+                se_id, OPT_ITEMS, data[data_ptr : data_ptr + dev_len]
             )
-            logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
-        elif seType == DEVICE_OPTIMIZER_P_SERIES_V2:
-            optDict[seId] = parsePSeriesV2OptData(
-                seId, optItems, data[dataPtr : dataPtr + devLen]
+            log_device(
+                "optimizer:     ", se_type, se_id, dev_len, opt_dict[se_id]
             )
-            logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
-        elif seType == DEVICE_OPTIMIZER_S_SERIES:
-            optDict[seId] = parseSSeriesOptData(
-                seId, optItems, data[dataPtr : dataPtr + devLen]
+        elif se_type == DEVICE_OPTIMIZER_P_SERIES_V2:
+            opt_dict[se_id] = parse_optimizer_p_series_v2_data(
+                se_id, OPT_ITEMS, data[data_ptr : data_ptr + dev_len]
             )
-            logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
-        elif seType == DEVICE_INVERTER:
-            invDict[seId] = parseInverterData(
-                seId, invItems, data[dataPtr : dataPtr + devLen]
+            log_device(
+                "optimizer:     ", se_type, se_id, dev_len, opt_dict[se_id]
+            )
+        elif se_type == DEVICE_OPTIMIZER_S_SERIES:
+            opt_dict[se_id] = parse_optimizer_s_series_data(
+                se_id, OPT_ITEMS, data[data_ptr : data_ptr + dev_len]
+            )
+            log_device(
+                "optimizer:     ", se_type, se_id, dev_len, opt_dict[se_id]
+            )
+        elif se_type == DEVICE_INVERTER:
+            inv_dict[se_id] = parse_inverter_data(
+                se_id, INV_ITEMS, data[data_ptr : data_ptr + dev_len]
             )
             # Correct odd case where SolarEdge inverter sends NaN value in
             # opposite byte order to all other float values i.e. SolarEdge sends
             # b'\xff\xff\x7f\xff' which in little endian format unpacks as
             # -3.402... * 10 ** 38 but b'\xff\x7f\xff\xff' unpacks as NaN, which
             # is the "correct" value when this byte pattern is seen.
-            if invDict[seId]["Pmax"] < -3 * 10**38:
-                invDict[seId]["Pmax"] = float("nan")
-            logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
-        elif seType == DEVICE_INVERTER_3PH:
-            invDict[seId] = parseInverter3PhData(
-                seId, inv3PhItems, data[dataPtr : dataPtr + devLen]
+            if inv_dict[se_id]["Pmax"] < -3 * 10**38:
+                inv_dict[se_id]["Pmax"] = float("nan")
+            log_device(
+                "inverter:     ", se_type, se_id, dev_len, inv_dict[se_id]
             )
-            logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
-        elif seType == DEVICE_EVENT:
-            eventDict[seId] = parseEventData(
-                seId, eventItems, data[dataPtr : dataPtr + devLen]
+        elif se_type == DEVICE_INVERTER_3PH:
+            inv_dict[se_id] = parse_inverter_3ph_data(
+                se_id, INV_3PH_ITEMS, data[data_ptr : data_ptr + dev_len]
             )
-            logDevice("event:         ", seType, seId, devLen, eventDict[seId])
+            log_device(
+                "inverter:     ", se_type, se_id, dev_len, inv_dict[se_id]
+            )
+        elif se_type == DEVICE_EVENT:
+            event_dict[se_id] = parse_event_data(
+                se_id, EVENT_ITEMS, data[data_ptr : data_ptr + dev_len]
+            )
+            log_device(
+                "event:         ", se_type, se_id, dev_len, event_dict[se_id]
+            )
         else:  # unknown device type, or one that ParseDevice can handle
             # In production, set explorer to False to prevent excessively long,
             # mostly useless parse results for unknown device types.
-            parsedDevice = ParseDevice(
-                data[dataPtr - devHdrLen : dataPtr + devLen], explorer=False
+            parsed_device = ParseDevice(
+                data[data_ptr - dev_hdr_len : data_ptr + dev_len],
+                explorer=False,
             )
             # Add the new device attributes (wrapped in a dictionary of
             # appropriate identifiers) to the dictionary of devices
-            merge_update(devsDict, parsedDevice.wrap_in_ids())
-            logDevice(
-                f"{parsedDevice.devType}: ",
-                seType,
-                seId,
-                devLen,
-                parsedDevice.wrap_in_ids(),
+            merge_update(devs_dict, parsed_device.wrap_in_ids())
+            log_device(
+                f"{parsed_device.dev_type}: ",
+                se_type,
+                se_id,
+                dev_len,
+                parsed_device.wrap_in_ids(),
             )
 
-        dataPtr += devLen
-    # A bit of a lazy way out, embed the pre-existing dictionaries into devsDict
-    devsDict["inverters"] = invDict
-    devsDict["optimizers"] = optDict
-    devsDict["events"] = eventDict
+        data_ptr += dev_len
+    # Lazy way out: embed the pre-existing dictionaries into devsDict
+    devs_dict["inverters"] = inv_dict
+    devs_dict["optimizers"] = opt_dict
+    devs_dict["events"] = event_dict
 
-    return devsDict
+    return devs_dict
 
 
 # the parser of the data of each function, which are all defined above
 DATA_PARSERS: dict[int, Callable[[bytes], dict[str, Any]]] = {
-    se.commands.PROT_CMD_SERVER_POST_DATA: parseDeviceData,
-    se.commands.PROT_RESP_POLESTAR_GET_STATUS: parseStatus,
-    se.commands.PROT_CMD_PARAMS_GET_SINGLE: parseParam,
-    se.commands.PROT_CMD_UPGRADE_START: parseParam,
-    se.commands.PROT_CMD_MISC_RESET: parseValueType,
-    se.commands.PROT_RESP_PARAMS_SINGLE: parseValueType,
-    se.commands.PROT_RESP_MISC_GET_VER: parseVersion,
-    se.commands.PROT_CMD_PARAMS_SET_SINGLE: parseParamValue,
-    se.commands.PROT_CMD_UPGRADE_WRITE: parseOffsetLength,
-    se.commands.PROT_RESP_UPGRADE_SIZE: parseLong,
-    se.commands.PROT_RESP_MISC_GET_TYPE: parseParam,
-    se.commands.PROT_RESP_SERVER_GMT: parseTime,
-    se.commands.PROT_RESP_POLESTAR_GET_ENERGY_STATISTICS_STATUS: parseEnergyStats,
+    se.commands.PROT_CMD_SERVER_POST_DATA: parse_device_data,
+    se.commands.PROT_RESP_POLESTAR_GET_STATUS: parse_status,
+    se.commands.PROT_CMD_PARAMS_GET_SINGLE: parse_param,
+    se.commands.PROT_CMD_UPGRADE_START: parse_param,
+    se.commands.PROT_CMD_MISC_RESET: parse_value_type,
+    se.commands.PROT_RESP_PARAMS_SINGLE: parse_value_type,
+    se.commands.PROT_RESP_MISC_GET_VER: parse_version,
+    se.commands.PROT_CMD_PARAMS_SET_SINGLE: parse_param_value,
+    se.commands.PROT_CMD_UPGRADE_WRITE: parse_offset_length,
+    se.commands.PROT_RESP_UPGRADE_SIZE: parse_long,
+    se.commands.PROT_RESP_MISC_GET_TYPE: parse_param,
+    se.commands.PROT_RESP_SERVER_GMT: parse_time,
+    se.commands.PROT_RESP_POLESTAR_GET_ENERGY_STATISTICS_STATUS: parse_energy_stats,
 }
 
 
-def parseEventData(
-    seId: str, eventItems: list[str], devData: bytes
+def parse_event_data(
+    se_id: str, event_items: list[str], dev_data: bytes
 ) -> dict[str, Any]:
     """
     Decode the data of a wake or sleep event device.
 
     Args:
-        seId: The ID of the device.
-        eventItems: The names of the data items of an event.
-        devData: The bytes of the data of the device.
+        se_id: The ID of the device.
+        event_items: The names of the data items of an event.
+        dev_data: The bytes of the data of the device.
 
     Returns:
-        The dict of the data items of the device, see devDataDict.
+        The dict of the data items of the device, see dev_data_dict.
     """
     # unpack data and map to items
-    seEventData = [
-        struct.unpack(eventInFmt, devData[:invInFmtLen])[i] for i in eventIdx
+    se_event_data = [
+        struct.unpack(EVENT_IN_FMT, dev_data[:INV_IN_FMT_LEN])[i]
+        for i in EVENT_IDX
     ]
-    seEventData[2] = formatDateTime(seEventData[2])
-    if seEventData[1] == 0:
-        seEventData[3] = formatDateTime(seEventData[3])
+    se_event_data[2] = format_date_time(se_event_data[2])
+    if se_event_data[1] == 0:
+        se_event_data[3] = format_date_time(se_event_data[3])
     else:
-        seEventData[4] = formatDateTime(seEventData[4])
-    return devDataDict(seId, eventItems, seEventData)
+        se_event_data[4] = format_date_time(se_event_data[4])
+    return dev_data_dict(se_id, event_items, se_event_data)
 
 
-def parseInverterData(
-    seId: str, invItems: list[str], devData: bytes
+def parse_inverter_data(
+    se_id: str, inv_items: list[str], dev_data: bytes
 ) -> dict[str, Any]:
     """
     Decode the data of a single phase inverter.
 
     Args:
-        seId: The ID of the device.
-        invItems: The names of the data items of an inverter.
-        devData: The bytes of the data of the device.
+        se_id: The ID of the device.
+        inv_items: The names of the data items of an inverter.
+        dev_data: The bytes of the data of the device.
 
     Returns:
-        The dict of the data items of the device, see devDataDict.
+        The dict of the data items of the device, see dev_data_dict.
     """
     # unpack data and map to items
-    seInvData = [
-        struct.unpack(invInFmt, devData[:invInFmtLen])[i] for i in invIdx
+    se_inv_data = [
+        struct.unpack(INV_IN_FMT, dev_data[:INV_IN_FMT_LEN])[i] for i in INV_IDX
     ]
-    return devDataDict(seId, invItems, seInvData)
+    return dev_data_dict(se_id, inv_items, se_inv_data)
 
 
-def parseInverter3PhData(
-    seId: str, invItems: list[str], devData: bytes
+def parse_inverter_3ph_data(
+    se_id: str, inv_items: list[str], dev_data: bytes
 ) -> dict[str, Any]:
     """
     Decode the data of a three phase inverter.
 
     Args:
-        seId: The ID of the device.
-        invItems: The names of the data items of a three phase inverter.
-        devData: The bytes of the data of the device.
+        se_id: The ID of the device.
+        inv_items: The names of the data items of a three phase inverter.
+        dev_data: The bytes of the data of the device.
 
     Returns:
-        The dict of the data items of the device, see devDataDict.
+        The dict of the data items of the device, see dev_data_dict.
     """
     # unpack data and map to items
-    seInvData = [
-        struct.unpack(inv3PhInFmt, devData[:inv3PhInFmtLen])[i]
-        for i in inv3PhIdx
+    se_inv_data = [
+        struct.unpack(INV_3PH_IN_FMT, dev_data[:INV_3PH_IN_FMT_LEN])[i]
+        for i in INV_3PH_IDX
     ]
-    return devDataDict(seId, invItems, seInvData)
+    return dev_data_dict(se_id, inv_items, se_inv_data)
 
 
-def parsePSeriesV1OptData(
-    seId: str, optItems: list[str], devData: bytes
+def parse_optimizer_p_series_v1_data(
+    se_id: str, opt_items: list[str], dev_data: bytes
 ) -> dict[str, Any]:
     """
     Decode the data of a P-series optimizer in the first format.
 
     Args:
-        seId: The ID of the device.
-        optItems: The names of the data items of an optimizer.
-        devData: The bytes of the data of the device.
+        se_id: The ID of the device.
+        opt_items: The names of the data items of an optimizer.
+        dev_data: The bytes of the data of the device.
 
     Returns:
-        The dict of the data items of the device, see devDataDict.
+        The dict of the data items of the device, see dev_data_dict.
     """
     # unpack data and map to items
-    seOptData = [
-        struct.unpack(optInFmt, devData[:optInFmtLen])[i] for i in optIdx
+    se_opt_data = [
+        struct.unpack(OPT_IN_FMT, dev_data[:OPT_IN_FMT_LEN])[i] for i in OPT_IDX
     ]
-    seOptData[1] = parseId(seOptData[1])
-    return devDataDict(seId, optItems, seOptData)
+    se_opt_data[1] = parse_id(se_opt_data[1])
+    return dev_data_dict(se_id, opt_items, se_opt_data)
 
 
-def parsePSeriesV2OptData(
-    seId: str, optItems: list[str], devData: bytes
+def parse_optimizer_p_series_v2_data(
+    se_id: str, opt_items: list[str], dev_data: bytes
 ) -> dict[str, Any]:
     """
     Decode the data of a P-series optimizer in the second format.
 
     Args:
-        seId: The ID of the device.
-        optItems: The names of the data items of an optimizer.
-        devData: The bytes of the data of the device.
+        se_id: The ID of the device.
+        opt_items: The names of the data items of an optimizer.
+        dev_data: The bytes of the data of the device.
 
     Returns:
-        The dict of the data items of the device, see devDataDict.
+        The dict of the data items of the device, see dev_data_dict.
     """
     data = bytearray()
-    data.extend(devData)
-    (timeStamp, uptime) = struct.unpack("<LH", devData[0:6])
+    data.extend(dev_data)
+    (time_stamp, uptime) = struct.unpack("<LH", dev_data[0:6])
     vpan = 0.125 * (data[6] | (data[7] << 8 & 0x300))
     vopt = 0.125 * (data[7] >> 2 | (data[8] << 6 & 0x3C0))
     imod = 0.00625 * (data[9] << 4 | (data[8] >> 4 & 0xF))
     eday = 0.25 * (data[11] << 8 | data[10])
-    temp = 2.0 * struct.unpack("<b", devData[12:13])[0]
+    temp = 2.0 * struct.unpack("<b", dev_data[12:13])[0]
     # Don't have an inverter ID in the data, substitute 0
-    return devDataDict(
-        seId, optItems, [timeStamp, 0, uptime, vpan, vopt, imod, eday, temp]
+    return dev_data_dict(
+        se_id, opt_items, [time_stamp, 0, uptime, vpan, vopt, imod, eday, temp]
     )
 
 
-def parseSSeriesOptData(
-    seId: str, optItems: list[str], devData: bytes
+def parse_optimizer_s_series_data(
+    se_id: str, opt_items: list[str], dev_data: bytes
 ) -> dict[str, Any]:
     """
     Decode S-series (such as S440) optimizer data.
@@ -551,16 +565,16 @@ def parseSSeriesOptData(
     These have no energy or temperature.
 
     Args:
-        seId: The ID of the device.
-        optItems: The names of the data items of an optimizer.
-        devData: The bytes of the data of the device.
+        se_id: The ID of the device.
+        opt_items: The names of the data items of an optimizer.
+        dev_data: The bytes of the data of the device.
 
     Returns:
-        The dict of the data items of the device, see devDataDict.
+        The dict of the data items of the device, see dev_data_dict.
     """
     data = bytearray()
-    data.extend(devData)
-    (timeStamp, uptime) = struct.unpack("<LH", devData[0:6])
+    data.extend(dev_data)
+    (time_stamp, uptime) = struct.unpack("<LH", dev_data[0:6])
     vpan = 0.125 * (data[6] | (data[7] << 8 & 0x300))
     vopt = 0.125 * (data[7] >> 2 | (data[8] << 6 & 0x3C0))
     imod = 0.00625 * (data[9] << 4 | (data[8] >> 4 & 0xF))
@@ -568,13 +582,13 @@ def parseSSeriesOptData(
     eday = 0
     temp = 0
     # Don't have an inverter ID in the data, substitute 0
-    return devDataDict(
-        seId, optItems, [timeStamp, 0, uptime, vpan, vopt, imod, eday, temp]
+    return dev_data_dict(
+        se_id, opt_items, [time_stamp, 0, uptime, vpan, vopt, imod, eday, temp]
     )
 
 
-def devDataDict(
-    seId: str, itemNames: list[str], itemValues: list[Any]
+def dev_data_dict(
+    se_id: str, item_names: list[str], item_values: list[Any]
 ) -> dict[str, Any]:
     """
     Build the dict of a device's data items.
@@ -583,107 +597,111 @@ def devDataDict(
     An invalid timestamp gives "invalid" for both.
 
     Args:
-        seId: The ID of the device.
-        itemNames: The names of the data items, the first three of which are
+        se_id: The ID of the device.
+        item_names: The names of the data items, the first three of which are
             not used as the first value is the timestamp.
-        itemValues: The values of the data items, the timestamp first.
+        item_values: The values of the data items, the timestamp first.
 
     Returns:
         A dict with the "Date", "Time" and "ID" of the device, and each of the
         other data items by its name.
     """
-    devDict: dict[str, Any] = {}
+    dev_dict: dict[str, Any] = {}
     try:
-        devDict["Date"] = formatDateStamp(itemValues[0])
-        devDict["Time"] = formatTimeStamp(itemValues[0])
+        dev_dict["Date"] = format_date_stamp(item_values[0])
+        dev_dict["Time"] = format_time_stamp(item_values[0])
     except (OverflowError, OSError, TypeError, ValueError) as ex:
-        logger.info("Invalid timestamp: %s %s", itemValues[0], ex)
-        devDict["Date"] = "invalid"
-        devDict["Time"] = "invalid"
-    devDict["ID"] = seId
-    for i in range(3, len(itemNames)):
-        devDict[itemNames[i]] = itemValues[i - 2]
-    return devDict
+        logger.info("Invalid timestamp: %s %s", item_values[0], ex)
+        dev_dict["Date"] = "invalid"
+        dev_dict["Time"] = "invalid"
+    dev_dict["ID"] = se_id
+    for i in range(3, len(item_names)):
+        dev_dict[item_names[i]] = item_values[i - 2]
+    return dev_dict
 
 
-def writeData(msgDict: dict[str, Any], outFile: BinaryIO | None) -> None:
+def write_data(msg_dict: dict[str, Any], out_file: BinaryIO | None) -> None:
     """
-    Write a message dict to outFile as one line of sorted JSON.
+    Write a message dict to out_file as one line of sorted JSON.
 
-    Nothing is written if outFile is None or empty.
+    Nothing is written if out_file is None or empty.
     """
-    if outFile:
+    if out_file:
         OutSeq.out += 1
-        msg = json.dumps(msgDict, sort_keys=True)
+        msg = json.dumps(msg_dict, sort_keys=True)
         logger.data(msg)
-        outFile.write(msg.encode("latin-1") + b"\n")
-        outFile.flush()
+        out_file.write(msg.encode("latin-1") + b"\n")
+        out_file.flush()
 
 
-def parseId(seId: int) -> str:
+def parse_id(se_id: int) -> str:
     """Return a device ID as uppercase hex, without its extra high bit."""
-    return ("%x" % (seId & 0xFF7FFFFF)).upper()
+    return ("%x" % (se_id & 0xFF7FFFFF)).upper()
 
 
-def formatDateStamp(timeStamp: float) -> str:
+def format_date_stamp(time_stamp: float) -> str:
     """
     Format a Unix timestamp as a local date, YYYY-MM-DD.
 
     Args:
-        timeStamp: The Unix timestamp.
+        time_stamp: The Unix timestamp.
 
     Returns:
         The date as a string.
     """
-    return time.strftime("%Y-%m-%d", time.localtime(timeStamp))
+    return time.strftime("%Y-%m-%d", time.localtime(time_stamp))
 
 
-def formatTimeStamp(timeStamp: float) -> str:
+def format_time_stamp(time_stamp: float) -> str:
     """
     Format a Unix timestamp as a local time, HH:MM:SS.
 
     Args:
-        timeStamp: The Unix timestamp.
+        time_stamp: The Unix timestamp.
 
     Returns:
         The time as a string.
     """
-    return time.strftime("%H:%M:%S", time.localtime(timeStamp))
+    return time.strftime("%H:%M:%S", time.localtime(time_stamp))
 
 
-def formatDateTime(timeStamp: int) -> str:
+def format_date_time(time_stamp: int) -> str:
     """
     Format a Unix timestamp as a local time string, using asctime.
 
     Args:
-        timeStamp: The Unix timestamp.
+        time_stamp: The Unix timestamp.
 
     Returns:
         The time string, the hex of the packed value if the timestamp is out
         of range, and "invalid" for other bad values.
     """
     try:
-        return time.asctime(time.localtime(timeStamp))
+        return time.asctime(time.localtime(time_stamp))
     except ValueError:
-        return "".join(x.encode("hex") for x in struct.pack("<L", timeStamp))  # type: ignore[attr-defined]  # idem
+        return "".join(x.encode("hex") for x in struct.pack("<L", time_stamp))  # type: ignore[attr-defined]  # idem
     except (OverflowError, OSError, TypeError) as ex:
-        logger.info("Invalid timestamp: %s %s", timeStamp, ex)
+        logger.info("Invalid timestamp: %s %s", time_stamp, ex)
         return "invalid"
 
 
-def logDevice(
-    devType: str, seType: int, seId: str, devLen: int, devData: dict[str, Any]
+def log_device(
+    dev_type: str,
+    se_type: int,
+    se_id: str,
+    dev_len: int,
+    dev_data: dict[str, Any],
 ) -> None:
     """
     Log a header line for a device, then each of its data items.
 
     Args:
-        devType: The device type, such as inverter or batteries.
-        seType: The device type code, such as DEVICE_INVERTER.
-        seId: The ID of the device, as formatted by parseId.
-        devLen: The length in bytes of the data of the device.
-        devData: The dict of the data items of the device.
+        dev_type: The device type, such as inverter or batteries.
+        se_type: The device type code, such as DEVICE_INVERTER.
+        se_id: The ID of the device, as formatted by parseId.
+        dev_len: The length in bytes of the data of the device.
+        dev_data: The dict of the data items of the device.
     """
-    logger.data("%s %s type: %04x len: %04x", devType, seId, seType, devLen)
-    for k, v in devData.items():
+    logger.data("%s %s type: %04x len: %04x", dev_type, se_id, se_type, dev_len)
+    for k, v in dev_data.items():
         logger.data("    %s : %s", k, v)

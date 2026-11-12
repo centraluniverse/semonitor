@@ -39,7 +39,7 @@ FLOAT_NAN = struct.pack("<L", 0xFF7FFFFF)
 
 # The mode to read a recording like a passive sniffer on a RS485 bus does.
 PASSIVE = types.SimpleNamespace(
-    passiveMode=True, serialType="4", following=False
+    passive_mode=True, serial_type="4", following=False
 )
 
 # Function codes whose messages carry no arguments.
@@ -139,9 +139,9 @@ def read_frames(sample: str) -> list[tuple[int, bytes]]:
     state: dict[str, Any] = {}
     with (GOLDEN_DIR / "rec" / f"{sample}.rec").open("rb") as rec:
         while True:
-            msg, eof = se.msg.readMsg(rec, None, PASSIVE, state)  # type: ignore[arg-type]  # a test double
+            msg, eof = se.msg.read_msg(rec, None, PASSIVE, state)  # type: ignore[arg-type]  # a test double
             if msg:
-                function, data = se.msg.parseMsg(msg)[3:]
+                function, data = se.msg.parse_msg(msg)[3:]
                 if function:
                     frames.append((function, data))
             if eof:
@@ -242,7 +242,7 @@ def test_recorded_master_traffic_has_nothing_to_decode(
 ) -> None:
     payloads = frames_of(sample, function)
 
-    assert {se.data.parseData(function, data) for data in payloads} <= {""}
+    assert {se.data.parse_data(function, data) for data in payloads} <= {""}
 
 
 def test_recorded_acknowledgments_have_nothing_to_decode(sample: str) -> None:
@@ -250,7 +250,7 @@ def test_recorded_acknowledgments_have_nothing_to_decode(sample: str) -> None:
 
     assert payloads
     assert {
-        se.data.parseData(se.commands.PROT_RESP_ACK, p) for p in payloads
+        se.data.parse_data(se.commands.PROT_RESP_ACK, p) for p in payloads
     } == {""}
 
 
@@ -268,11 +268,11 @@ def test_recorded_time_reply_is_the_time_and_the_offset(
 ) -> None:
     payload = frames_of(recording, se.commands.PROT_RESP_SERVER_GMT)[0]
 
-    assert se.data.parseData(se.commands.PROT_RESP_SERVER_GMT, payload) == {
+    assert se.data.parse_data(se.commands.PROT_RESP_SERVER_GMT, payload) == {
         "time": stamp,
         "tz": tz_offset,
     }
-    assert se.data.formatTime(stamp, tz_offset) == payload
+    assert se.data.format_time(stamp, tz_offset) == payload
 
 
 # The functions without a parser.
@@ -305,7 +305,7 @@ def test_recorded_functions_without_parser_are_hex_dumps(
     payload = frames_of(sample, function)[0]
     assert payload
 
-    parsed = se.data.parseData(function, payload)
+    parsed = se.data.parse_data(function, payload)
 
     assert parsed == payload.hex()
     assert message in caplog.messages
@@ -319,7 +319,7 @@ def test_a_named_function_without_parser_is_logged_by_name(
     assert function not in se.data.DATA_PARSERS
     assert function not in se.data.NO_ARGUMENTS
 
-    se.data.parseData(function, b"\x01")
+    se.data.parse_data(function, b"\x01")
 
     assert caplog.messages == [
         "No parser for PROT_CMD_MISC_GET_MAX_PACKET_SIZE (0x0039)"
@@ -332,7 +332,7 @@ def test_every_function_without_parser_is_logged(
     caplog.set_level("INFO")
 
     for function in (0x7FFF, 0x7FFE, 0x7FFF):
-        se.data.parseData(function, b"")
+        se.data.parse_data(function, b"")
 
     assert caplog.messages == [
         "No parser for unknown function (0x7fff)",
@@ -358,7 +358,7 @@ def test_a_parsed_function_is_logged_by_name_at_debug(
 ) -> None:
     caplog.set_level("DEBUG")
 
-    se.data.parseData(function, payload)
+    se.data.parse_data(function, payload)
 
     assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
         ("DEBUG", f"Parsed {name} (0x{function:04x})")
@@ -370,7 +370,7 @@ def test_a_function_without_arguments_is_logged_as_parsed(
 ) -> None:
     caplog.set_level("DEBUG")
 
-    se.data.parseData(se.commands.PROT_RESP_ACK, b"")
+    se.data.parse_data(se.commands.PROT_RESP_ACK, b"")
 
     assert caplog.messages == ["Parsed PROT_RESP_ACK (0x0080)"]
 
@@ -380,7 +380,7 @@ def test_a_parsed_function_is_not_logged_at_info(
 ) -> None:
     caplog.set_level("INFO")
 
-    se.data.parseData(se.commands.PROT_RESP_ACK, b"")
+    se.data.parse_data(se.commands.PROT_RESP_ACK, b"")
 
     assert caplog.messages == []
 
@@ -391,7 +391,7 @@ def test_a_function_that_fails_to_parse_is_not_logged_as_parsed(
     caplog.set_level("DEBUG")
 
     with pytest.raises(struct.error):
-        se.data.parseData(se.commands.PROT_RESP_SERVER_GMT, b"\x01")
+        se.data.parse_data(se.commands.PROT_RESP_SERVER_GMT, b"\x01")
 
     assert caplog.messages == []
 
@@ -403,7 +403,7 @@ def test_recorded_posts_are_written_as_the_golden_json(
 
     for function, data in read_frames(sample):
         if function == se.commands.PROT_CMD_SERVER_POST_DATA and data:
-            se.data.writeData(se.data.parseData(function, data), out)
+            se.data.write_data(se.data.parse_data(function, data), out)
 
     assert out.getvalue() == golden("json", sample).read_bytes()
 
@@ -413,7 +413,7 @@ def test_recorded_posts_are_written_as_the_golden_json(
 
 def test_functions_without_argument_decode_to_nothing() -> None:
     for function in NO_ARGUMENT_FUNCTIONS:
-        assert se.data.parseData(function, b"") == ""
+        assert se.data.parse_data(function, b"") == ""
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #13")
@@ -421,7 +421,7 @@ def test_functions_without_argument_decode_to_nothing() -> None:
 def test_functions_without_argument_hex_dump_a_payload_anyway(
     function: int,
 ) -> None:
-    assert se.data.parseData(function, b"\x0a\xff") == "0aff"
+    assert se.data.parse_data(function, b"\x0a\xff") == "0aff"
 
 
 # The functions with a simple payload.
@@ -435,17 +435,17 @@ def test_functions_without_argument_hex_dump_a_payload_anyway(
 def test_parse_data_decodes_the_payload(
     function: int, payload: bytes, expected: dict[str, Any]
 ) -> None:
-    assert se.data.parseData(function, payload) == expected
+    assert se.data.parse_data(function, payload) == expected
 
 
 def test_parse_data_of_a_post_is_the_parsed_devices() -> None:
     payload = device(
-        0x0010, RAW_ID, pack_fields(se.dataparams.invInFmt, inverter_values())
+        0x0010, RAW_ID, pack_fields(se.dataparams.INV_IN_FMT, inverter_values())
     )
 
-    parsed = se.data.parseData(se.commands.PROT_CMD_SERVER_POST_DATA, payload)
+    parsed = se.data.parse_data(se.commands.PROT_CMD_SERVER_POST_DATA, payload)
 
-    assert parsed == se.data.parseDeviceData(payload)
+    assert parsed == se.data.parse_device_data(payload)
     assert parsed["inverters"][PARSED_ID] == EXPECTED_INVERTER
 
 
@@ -454,7 +454,7 @@ def test_parse_data_of_an_unknown_function_without_payload_is_empty(
 ) -> None:
     caplog.set_level("INFO")
 
-    assert se.data.parseData(0x7FFF, b"") == ""
+    assert se.data.parse_data(0x7FFF, b"") == ""
     assert "No parser for unknown function (0x7fff)" in caplog.messages
 
 
@@ -463,11 +463,11 @@ def test_parse_data_logs_what_it_decodes(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.parseData(
+    se.data.parse_data(
         se.commands.PROT_CMD_UPGRADE_WRITE,
         struct.pack("<LL", 0x100, 0x20),
     )
-    se.data.parseData(
+    se.data.parse_data(
         se.commands.PROT_RESP_SERVER_GMT, struct.pack("<Ll", STAMP, 7200)
     )
 
@@ -482,7 +482,7 @@ def test_status_is_logged_as_a_hex_dump(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    parsed = se.data.parseStatus(bytes(range(18)))
+    parsed = se.data.parse_status(bytes(range(18)))
 
     assert parsed == {"status": 0}
     assert caplog.messages == [
@@ -495,56 +495,58 @@ def test_status_is_logged_as_a_hex_dump(
 
 
 def test_format_param_packs_a_little_endian_short() -> None:
-    assert se.data.formatParam(0x1234) == b"\x34\x12"
+    assert se.data.format_param(0x1234) == b"\x34\x12"
 
 
 def test_format_long_packs_a_little_endian_long() -> None:
-    assert se.data.formatLong(0x01020304) == b"\x04\x03\x02\x01"
+    assert se.data.format_long(0x01020304) == b"\x04\x03\x02\x01"
 
 
 def test_format_time_packs_the_time_and_a_signed_offset() -> None:
-    assert se.data.formatTime(STAMP, -3600) == struct.pack("<Ll", STAMP, -3600)
+    assert se.data.format_time(STAMP, -3600) == struct.pack("<Ll", STAMP, -3600)
 
 
 @pytest.mark.parametrize("tz_offset", [-7200, 0, 3600])
 def test_format_time_is_what_parse_time_decodes(tz_offset: int) -> None:
-    packed = se.data.formatTime(STAMP, tz_offset)
+    packed = se.data.format_time(STAMP, tz_offset)
 
-    assert se.data.parseTime(packed) == {"time": STAMP, "tz": tz_offset}
+    assert se.data.parse_time(packed) == {"time": STAMP, "tz": tz_offset}
 
 
 def test_format_param_value_is_what_parse_param_value_decodes() -> None:
-    packed = se.data.formatParamValue(0x0102, 0x0A0B0C0D)
+    packed = se.data.format_param_value(0x0102, 0x0A0B0C0D)
 
     assert packed == b"\x02\x01\x0d\x0c\x0b\x0a"
-    assert se.data.parseParamValue(packed) == {
+    assert se.data.parse_param_value(packed) == {
         "param": 0x0102,
         "value": 0x0A0B0C0D,
     }
 
 
 def test_format_param_is_what_parse_param_decodes() -> None:
-    assert se.data.parseParam(se.data.formatParam(0xABCD)) == {"param": 0xABCD}
+    assert se.data.parse_param(se.data.format_param(0xABCD)) == {
+        "param": 0xABCD
+    }
 
 
 def test_format_long_is_what_parse_long_decodes() -> None:
-    assert se.data.parseLong(se.data.formatLong(0xABCDEF01)) == {
+    assert se.data.parse_long(se.data.format_long(0xABCDEF01)) == {
         "param": 0xABCDEF01
     }
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #37")
 def test_format_value_type_is_what_parse_value_type_decodes() -> None:
-    packed = se.data.formatValueType(0x1234, 0x0002)
+    packed = se.data.format_value_type(0x1234, 0x0002)
 
-    assert se.data.parseValueType(packed) == {"value": 0x1234, "type": 0x0002}
+    assert se.data.parse_value_type(packed) == {"value": 0x1234, "type": 0x0002}
 
 
 # The devices of a PROT_CMD_SERVER_POST_DATA.
 
 
 def test_post_data_without_devices_has_only_the_empty_groups() -> None:
-    assert se.data.parseDeviceData(b"") == {
+    assert se.data.parse_device_data(b"") == {
         "inverters": {},
         "optimizers": {},
         "events": {},
@@ -552,9 +554,9 @@ def test_post_data_without_devices_has_only_the_empty_groups() -> None:
 
 
 def test_single_phase_inverter() -> None:
-    data = pack_fields(se.dataparams.invInFmt, inverter_values())
+    data = pack_fields(se.dataparams.INV_IN_FMT, inverter_values())
 
-    parsed = se.data.parseDeviceData(device(0x0010, RAW_ID, data))
+    parsed = se.data.parse_device_data(device(0x0010, RAW_ID, data))
 
     assert parsed == {
         "inverters": {PARSED_ID: EXPECTED_INVERTER},
@@ -564,11 +566,11 @@ def test_single_phase_inverter() -> None:
 
 
 def test_single_phase_inverter_ignores_trailing_bytes() -> None:
-    data = pack_fields(se.dataparams.invInFmt, inverter_values()) + (
+    data = pack_fields(se.dataparams.INV_IN_FMT, inverter_values()) + (
         b"\xaa" * 6
     )
 
-    parsed = se.data.parseDeviceData(device(0x0010, RAW_ID, data))
+    parsed = se.data.parse_device_data(device(0x0010, RAW_ID, data))
 
     assert parsed["inverters"] == {PARSED_ID: EXPECTED_INVERTER}
 
@@ -579,8 +581,8 @@ def test_single_phase_inverter_with_unpopulated_pmax_has_a_nan_pmax() -> None:
     values[18] = struct.unpack("<f", FLOAT_NAN)[0]
     assert values[18] < -3e38
 
-    parsed = se.data.parseDeviceData(
-        device(0x0010, RAW_ID, pack_fields(se.dataparams.invInFmt, values))
+    parsed = se.data.parse_device_data(
+        device(0x0010, RAW_ID, pack_fields(se.dataparams.INV_IN_FMT, values))
     )
 
     inverter = parsed["inverters"][PARSED_ID]
@@ -619,11 +621,11 @@ def test_three_phase_inverter() -> None:
         29: 100.0,
         30: 6.5,
     }
-    data = pack_fields(se.dataparams.inv3PhInFmt, values)
+    data = pack_fields(se.dataparams.INV_3PH_IN_FMT, values)
 
-    parsed = se.data.parseDeviceData(device(0x0011, RAW_ID, data))
+    parsed = se.data.parse_device_data(device(0x0011, RAW_ID, data))
 
-    expected: dict[str, Any] = dict.fromkeys(se.dataparams.inv3PhItems[3:], 0)
+    expected: dict[str, Any] = dict.fromkeys(se.dataparams.INV_3PH_ITEMS[3:], 0)
     expected |= {
         "Date": STAMP_DATE,
         "Time": STAMP_TIME,
@@ -659,9 +661,9 @@ def test_three_phase_inverter() -> None:
 
 def test_three_phase_inverter_keeps_the_raw_unpopulated_integers() -> None:
     values = dict.fromkeys((15, 16, 18, 31), 0xFF7FFFFF)
-    data = pack_fields(se.dataparams.inv3PhInFmt, values)
+    data = pack_fields(se.dataparams.INV_3PH_IN_FMT, values)
 
-    parsed = se.data.parseDeviceData(device(0x0011, RAW_ID, data))
+    parsed = se.data.parse_device_data(device(0x0011, RAW_ID, data))
 
     inverter = parsed["inverters"][PARSED_ID]
     assert inverter["EdayDC"] == 0xFF7FFFFF
@@ -681,9 +683,9 @@ def test_optimizer() -> None:
         7: 125.0,
         8: 33.0,
     }
-    data = pack_fields(se.dataparams.optInFmt, values)
+    data = pack_fields(se.dataparams.OPT_IN_FMT, values)
 
-    parsed = se.data.parseDeviceData(device(0x0000, 0x00800ABC, data))
+    parsed = se.data.parse_device_data(device(0x0000, 0x00800ABC, data))
 
     assert parsed["optimizers"] == {
         "ABC": {
@@ -706,7 +708,7 @@ def test_new_format_optimizer() -> None:
     extra = bytes([0x10, 0x01, 0xF6])
     data = new_optimizer_payload(258, extra)
 
-    parsed = se.data.parseDeviceData(device(0x0080, 0x0A00DEF0, data))
+    parsed = se.data.parse_device_data(device(0x0080, 0x0A00DEF0, data))
 
     optimizer = parsed["optimizers"].pop("A00DEF0")
     assert parsed["optimizers"] == {}
@@ -728,7 +730,7 @@ def test_new_format_optimizer() -> None:
 def test_s440_optimizer() -> None:
     data = new_optimizer_payload(258, b"\xaa" * 5)
 
-    parsed = se.data.parseDeviceData(device(0x0082, 0x0A00DEF0, data))
+    parsed = se.data.parse_device_data(device(0x0082, 0x0A00DEF0, data))
 
     optimizer = parsed["optimizers"].pop("A00DEF0")
     assert parsed["optimizers"] == {}
@@ -751,8 +753,8 @@ def test_wake_event_has_an_end_time() -> None:
     # A type 0 event has the time it started and the time it ended.
     values = {0: STAMP, 1: 0, 2: STAMP + 60, 3: STAMP + 120, 4: 0}
 
-    parsed = se.data.parseDeviceData(
-        device(0x0300, RAW_ID, pack_fields(se.dataparams.eventInFmt, values))
+    parsed = se.data.parse_device_data(
+        device(0x0300, RAW_ID, pack_fields(se.dataparams.EVENT_IN_FMT, values))
     )
 
     assert parsed["events"] == {
@@ -772,8 +774,8 @@ def test_sleep_event_has_a_time_zone_offset_and_an_end_time() -> None:
     # A type 1 event has a (signed) offset where a type 0 has its end time.
     values = {0: STAMP, 1: 1, 2: STAMP + 60, 3: -3600, 4: STAMP + 120}
 
-    parsed = se.data.parseDeviceData(
-        device(0x0300, RAW_ID, pack_fields(se.dataparams.eventInFmt, values))
+    parsed = se.data.parse_device_data(
+        device(0x0300, RAW_ID, pack_fields(se.dataparams.EVENT_IN_FMT, values))
     )
 
     assert parsed["events"] == {
@@ -792,9 +794,9 @@ def test_sleep_event_has_a_time_zone_offset_and_an_end_time() -> None:
 @pytest.mark.xfail(strict=True, reason="Issue #35")
 def test_event_ignores_trailing_bytes() -> None:
     values = {0: STAMP, 1: 0, 2: STAMP, 3: STAMP, 4: 0}
-    data = pack_fields(se.dataparams.eventInFmt, values) + (b"\x00" * 4)
+    data = pack_fields(se.dataparams.EVENT_IN_FMT, values) + (b"\x00" * 4)
 
-    parsed = se.data.parseDeviceData(device(0x0300, RAW_ID, data))
+    parsed = se.data.parse_device_data(device(0x0300, RAW_ID, data))
 
     assert list(parsed["events"]) == [PARSED_ID]
 
@@ -802,7 +804,7 @@ def test_event_ignores_trailing_bytes() -> None:
 def test_unknown_device_is_parsed_by_the_device_parser() -> None:
     data = struct.pack("<L", STAMP) + b"\xde\xad\xbe\xef"
 
-    parsed = se.data.parseDeviceData(device(0x7777, RAW_ID, data))
+    parsed = se.data.parse_device_data(device(0x7777, RAW_ID, data))
 
     assert parsed["inverters"] == parsed["optimizers"] == parsed["events"] == {}
     record = parsed["Unknown_device_0x7777"][PARSED_ID]
@@ -814,9 +816,9 @@ def test_unknown_device_is_parsed_by_the_device_parser() -> None:
 
 
 def test_post_data_with_several_devices_is_all_parsed() -> None:
-    inverter = pack_fields(se.dataparams.invInFmt, inverter_values())
+    inverter = pack_fields(se.dataparams.INV_IN_FMT, inverter_values())
     optimizers = [
-        pack_fields(se.dataparams.optInFmt, {0: STAMP, 3: uptime})
+        pack_fields(se.dataparams.OPT_IN_FMT, {0: STAMP, 3: uptime})
         for uptime in (1, 2)
     ]
     data = (
@@ -826,7 +828,7 @@ def test_post_data_with_several_devices_is_all_parsed() -> None:
         + device(0x0000, 0x00800002, optimizers[1])
     )
 
-    parsed = se.data.parseDeviceData(data)
+    parsed = se.data.parse_device_data(data)
 
     assert list(parsed["optimizers"]) == ["1", "2"]
     assert [o["Uptime"] for o in parsed["optimizers"].values()] == [1, 2]
@@ -839,9 +841,9 @@ def test_devices_are_logged_with_their_items(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
-    data = pack_fields(se.dataparams.invInFmt, inverter_values())
+    data = pack_fields(se.dataparams.INV_IN_FMT, inverter_values())
 
-    se.data.parseDeviceData(device(0x0010, RAW_ID, data))
+    se.data.parse_device_data(device(0x0010, RAW_ID, data))
 
     assert f"inverter:      {PARSED_ID} type: 0010 len: 0068" in caplog.messages
     assert "    Pac : 400.5" in caplog.messages
@@ -852,7 +854,7 @@ def test_log_device_logs_a_header_and_every_item(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.logDevice("thing:", 0x10, "ABC", 4, {"one": 1, "two": "2"})
+    se.data.log_device("thing:", 0x10, "ABC", 4, {"one": 1, "two": "2"})
 
     assert caplog.messages == [
         "thing: ABC type: 0010 len: 0004",
@@ -878,12 +880,12 @@ def test_log_device_logs_a_header_and_every_item(
 def test_parse_id_clears_the_extra_bit_and_uses_capitals(
     se_id: int, expected: str
 ) -> None:
-    assert se.data.parseId(se_id) == expected
+    assert se.data.parse_id(se_id) == expected
 
 
 def test_date_and_time_stamps_are_in_local_time() -> None:
-    assert se.data.formatDateStamp(STAMP) == STAMP_DATE
-    assert se.data.formatTimeStamp(STAMP) == STAMP_TIME
+    assert se.data.format_date_stamp(STAMP) == STAMP_DATE
+    assert se.data.format_time_stamp(STAMP) == STAMP_TIME
 
 
 def test_date_and_time_stamps_follow_the_time_zone(
@@ -892,13 +894,13 @@ def test_date_and_time_stamps_follow_the_time_zone(
     monkeypatch.setenv("TZ", "CET-1")
     time.tzset()
 
-    assert se.data.formatDateStamp(STAMP) == STAMP_DATE
-    assert se.data.formatTimeStamp(STAMP) == "02:01:01"
+    assert se.data.format_date_stamp(STAMP) == STAMP_DATE
+    assert se.data.format_time_stamp(STAMP) == "02:01:01"
 
 
 def test_format_date_time_is_asctime_of_local_time() -> None:
-    assert se.data.formatDateTime(STAMP) == STAMP_ASC
-    assert se.data.formatDateTime(0) == "Thu Jan  1 00:00:00 1970"
+    assert se.data.format_date_time(STAMP) == STAMP_ASC
+    assert se.data.format_date_time(0) == "Thu Jan  1 00:00:00 1970"
 
 
 @pytest.mark.parametrize("stamp", ["text", 2**70])
@@ -907,7 +909,7 @@ def test_format_date_time_of_an_invalid_stamp_is_invalid(
 ) -> None:
     caplog.set_level("INFO")
 
-    assert se.data.formatDateTime(stamp) == "invalid"  # type: ignore[arg-type]  # a wrong type is the test
+    assert se.data.format_date_time(stamp) == "invalid"  # type: ignore[arg-type]  # a wrong type is the test
     assert caplog.messages[0].startswith(f"Invalid timestamp: {stamp} ")
 
 
@@ -922,7 +924,7 @@ def test_format_date_time_of_an_out_of_range_stamp_is_the_hex_bytes(
 
     monkeypatch.setattr(time, "localtime", out_of_range)
 
-    assert se.data.formatDateTime(0x12345678) == "78563412"
+    assert se.data.format_date_time(0x12345678) == "78563412"
 
 
 def test_dev_data_dict_of_an_invalid_stamp_has_invalid_date_and_time(
@@ -930,7 +932,7 @@ def test_dev_data_dict_of_an_invalid_stamp_has_invalid_date_and_time(
 ) -> None:
     caplog.set_level("INFO")
 
-    parsed = se.data.devDataDict(
+    parsed = se.data.dev_data_dict(
         "ABC", ["Date", "Time", "ID", "One"], [2**70, 5]
     )
 
@@ -949,8 +951,8 @@ def test_dev_data_dict_of_an_invalid_stamp_has_invalid_date_and_time(
 def test_write_data_writes_sorted_json_lines_as_bytes() -> None:
     out = io.BytesIO()
 
-    se.data.writeData({"b": [1, 2], "a": {"y": 1.5, "x": "text"}}, out)
-    se.data.writeData({"c": None}, out)
+    se.data.write_data({"b": [1, 2], "a": {"y": 1.5, "x": "text"}}, out)
+    se.data.write_data({"c": None}, out)
 
     assert out.getvalue() == (
         b'{"a": {"x": "text", "y": 1.5}, "b": [1, 2]}\n{"c": null}\n'
@@ -960,7 +962,7 @@ def test_write_data_writes_sorted_json_lines_as_bytes() -> None:
 def test_write_data_writes_non_ascii_as_escapes_that_latin_1_can_hold() -> None:
     out = io.BytesIO()
 
-    se.data.writeData({"name": "\u00e9\u20ac"}, out)
+    se.data.write_data({"name": "\u00e9\u20ac"}, out)
 
     assert out.getvalue() == b'{"name": "\\u00e9\\u20ac"}\n'
     assert json.loads(out.getvalue()) == {"name": "\u00e9\u20ac"}
@@ -970,7 +972,7 @@ def test_write_data_flushes_the_file() -> None:
     raw = io.BytesIO()
     buffered = io.BufferedWriter(raw, buffer_size=io.DEFAULT_BUFFER_SIZE)
 
-    se.data.writeData({"a": 1}, buffered)
+    se.data.write_data({"a": 1}, buffered)
 
     assert raw.getvalue() == b'{"a": 1}\n'
 
@@ -978,8 +980,8 @@ def test_write_data_flushes_the_file() -> None:
 def test_write_data_counts_the_messages_it_writes() -> None:
     before = se.data.OutSeq.out
 
-    se.data.writeData({"a": 1}, io.BytesIO())
-    se.data.writeData({"a": 2}, io.BytesIO())
+    se.data.write_data({"a": 1}, io.BytesIO())
+    se.data.write_data({"a": 2}, io.BytesIO())
 
     assert se.data.OutSeq.out == before + 2
 
@@ -987,7 +989,7 @@ def test_write_data_counts_the_messages_it_writes() -> None:
 def test_write_data_logs_the_message(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.writeData({"a": 1}, io.BytesIO())
+    se.data.write_data({"a": 1}, io.BytesIO())
 
     assert caplog.messages == ['{"a": 1}']
 
@@ -995,19 +997,19 @@ def test_write_data_logs_the_message(caplog: pytest.LogCaptureFixture) -> None:
 def test_write_data_without_a_file_writes_nothing() -> None:
     before = se.data.OutSeq.out
 
-    assert se.data.writeData({"a": 1}, None) is None  # type: ignore[func-returns-value]  # the test is that it is None
+    assert se.data.write_data({"a": 1}, None) is None  # type: ignore[func-returns-value]  # the test is that it is None
 
     assert se.data.OutSeq.out == before
 
 
 def test_write_data_writes_what_parse_data_decoded() -> None:
     out = io.BytesIO()
-    data = pack_fields(se.dataparams.invInFmt, inverter_values())
-    parsed = se.data.parseData(
+    data = pack_fields(se.dataparams.INV_IN_FMT, inverter_values())
+    parsed = se.data.parse_data(
         se.commands.PROT_CMD_SERVER_POST_DATA, device(0x0010, RAW_ID, data)
     )
 
-    se.data.writeData(parsed, out)
+    se.data.write_data(parsed, out)
 
     assert json.loads(out.getvalue())["inverters"] == {
         PARSED_ID: EXPECTED_INVERTER
@@ -1022,7 +1024,7 @@ def test_parse_param_logs_the_param_in_lower_case_hex(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.parseParam(struct.pack("<H", 0xABCD))
+    se.data.parse_param(struct.pack("<H", 0xABCD))
 
     assert caplog.messages == ["param:     abcd"]
 
@@ -1032,7 +1034,7 @@ def test_parse_long_logs_the_param_in_lower_case_hex(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.parseLong(struct.pack("<L", 0xABCDEF01))
+    se.data.parse_long(struct.pack("<L", 0xABCDEF01))
 
     assert caplog.messages == ["param:     abcdef01"]
 
@@ -1042,7 +1044,7 @@ def test_parse_version_logs_the_version(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.parseVersion(struct.pack("<HHxx", 3, 14))
+    se.data.parse_version(struct.pack("<HHxx", 3, 14))
 
     assert caplog.messages == ["version:    0003.0014"]
 
@@ -1052,7 +1054,7 @@ def test_parse_value_type_logs_the_value_and_the_type(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.parseValueType(struct.pack("<LH", 0x0A0B0C0D, 0x0ABC))
+    se.data.parse_value_type(struct.pack("<LH", 0x0A0B0C0D, 0x0ABC))
 
     assert caplog.messages == ["value:     0a0b0c0d", "type:      0abc"]
 
@@ -1062,7 +1064,7 @@ def test_parse_param_value_logs_the_param_and_the_value(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.parseParamValue(struct.pack("<HL", 0xABCD, 0x0A0B0C0D))
+    se.data.parse_param_value(struct.pack("<HL", 0xABCD, 0x0A0B0C0D))
 
     assert caplog.messages == ["param:     abcd", "value:     0a0b0c0d"]
 
@@ -1071,34 +1073,34 @@ def test_parse_param_value_logs_the_param_and_the_value(
 
 
 def test_format_value_type_packs_a_short_then_a_long() -> None:
-    assert se.data.formatValueType(0x1234, 0x0002) == (
+    assert se.data.format_value_type(0x1234, 0x0002) == (
         b"\x34\x12\x02\x00\x00\x00"
     )
 
 
 def test_format_value_type_packs_the_full_unsigned_range() -> None:
-    assert se.data.formatValueType(0xFFFF, 0xFFFFFFFF) == b"\xff" * 6
+    assert se.data.format_value_type(0xFFFF, 0xFFFFFFFF) == b"\xff" * 6
 
 
 def test_format_param_value_packs_the_full_unsigned_range() -> None:
-    assert se.data.formatParamValue(0xFFFF, 0xFFFFFFFF) == b"\xff" * 6
+    assert se.data.format_param_value(0xFFFF, 0xFFFFFFFF) == b"\xff" * 6
 
 
 def test_parse_param_value_reads_the_full_unsigned_range() -> None:
-    assert se.data.parseParamValue(b"\xff" * 6) == {
+    assert se.data.parse_param_value(b"\xff" * 6) == {
         "param": 0xFFFF,
         "value": 0xFFFFFFFF,
     }
 
 
 def test_parse_version_reads_the_full_unsigned_range() -> None:
-    assert se.data.parseVersion(struct.pack("<HH", 0xFFFF, 1)) == {
+    assert se.data.parse_version(struct.pack("<HH", 0xFFFF, 1)) == {
         "version": "65535.0001"
     }
 
 
 def test_parse_offset_length_reads_the_full_unsigned_range() -> None:
-    parsed = se.data.parseOffsetLength(
+    parsed = se.data.parse_offset_length(
         struct.pack("<LL", 0x80000000, 0xFFFFFFFF)
     )
 
@@ -1108,20 +1110,20 @@ def test_parse_offset_length_reads_the_full_unsigned_range() -> None:
 def test_parse_energy_stats_reads_the_time_unsigned() -> None:
     data = struct.pack("<ffffL", 1.5, 2.5, 3.5, 4.5, 0x80000000)
 
-    parsed = se.data.parseEnergyStats(data)
+    parsed = se.data.parse_energy_stats(data)
 
     assert parsed["Time1"] == "Tue Jan 19 03:14:08 2038"
 
 
 def test_parse_time_reads_the_time_unsigned() -> None:
-    assert se.data.parseTime(struct.pack("<Ll", 0x80000000, 0)) == {
+    assert se.data.parse_time(struct.pack("<Ll", 0x80000000, 0)) == {
         "time": 0x80000000,
         "tz": 0,
     }
 
 
 def test_format_time_packs_the_time_unsigned() -> None:
-    assert se.data.formatTime(0x80000000, 0) == (
+    assert se.data.format_time(0x80000000, 0) == (
         b"\x00\x00\x00\x80\x00\x00\x00\x00"
     )
 
@@ -1141,16 +1143,18 @@ def test_device_is_logged_with_its_header_and_length(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
     payloads = {
-        0x0000: pack_fields(se.dataparams.optInFmt, {0: STAMP}),
+        0x0000: pack_fields(se.dataparams.OPT_IN_FMT, {0: STAMP}),
         0x0080: new_optimizer_payload(258, bytes([0x10, 0x01, 0xF6])),
         0x0082: new_optimizer_payload(258, b"\xaa" * 5),
-        0x0011: pack_fields(se.dataparams.inv3PhInFmt, {0: STAMP}),
-        0x0300: pack_fields(se.dataparams.eventInFmt, {0: STAMP}),
+        0x0011: pack_fields(se.dataparams.INV_3PH_IN_FMT, {0: STAMP}),
+        0x0300: pack_fields(se.dataparams.EVENT_IN_FMT, {0: STAMP}),
     }
     ids = {0x0000: 0x00800ABC, 0x0080: 0x0A00DEF0, 0x0082: 0x0A00DEF0}
     payload = payloads[se_type]
 
-    se.data.parseDeviceData(device(se_type, ids.get(se_type, RAW_ID), payload))
+    se.data.parse_device_data(
+        device(se_type, ids.get(se_type, RAW_ID), payload)
+    )
 
     assert f"{header} len: {len(payload):04x}" in caplog.messages
 
@@ -1161,7 +1165,7 @@ def test_unknown_device_is_logged_with_its_header_and_length(
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
     data = struct.pack("<L", STAMP) + b"\xde\xad\xbe\xef"
 
-    se.data.parseDeviceData(device(0x7777, RAW_ID, data))
+    se.data.parse_device_data(device(0x7777, RAW_ID, data))
 
     assert "Unknown_device_0x7777:  7F104920 type: 7777 len: 0008" in (
         caplog.messages
@@ -1173,22 +1177,22 @@ def test_unknown_device_type_is_read_unsigned(
 ) -> None:
     caplog.set_level(se.logutils.LOG_LEVEL_DATA)
 
-    se.data.parseDeviceData(device(0xFFFF, RAW_ID, struct.pack("<L", STAMP)))
+    se.data.parse_device_data(device(0xFFFF, RAW_ID, struct.pack("<L", STAMP)))
 
     expected = f"explore_{0xFFFF:#06x}:  7F104920 type: ffff len: 0004"
     assert expected in caplog.messages
 
 
-def test_pmax_of_exactly_minus_3e38_is_not_a_number(
+def test_pmax_of_exactly_minus_3e38_is_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         se.data,
-        "parseInverterData",
-        lambda _seId, _items, _data: {"Pmax": -3 * 10**38},
+        "parse_inverter_data",
+        lambda _se_id, _items, _data: {"Pmax": -3 * 10**38},
     )
 
-    parsed = se.data.parseDeviceData(device(0x0010, RAW_ID, b""))
+    parsed = se.data.parse_device_data(device(0x0010, RAW_ID, b""))
 
     assert parsed["inverters"][PARSED_ID]["Pmax"] == -3 * 10**38
 
@@ -1200,8 +1204,8 @@ def test_single_phase_inverter_keeps_a_negative_pmax_that_is_not_the_sentinel(
     values = inverter_values()
     values[18] = pmax
 
-    parsed = se.data.parseDeviceData(
-        device(0x0010, RAW_ID, pack_fields(se.dataparams.invInFmt, values))
+    parsed = se.data.parse_device_data(
+        device(0x0010, RAW_ID, pack_fields(se.dataparams.INV_IN_FMT, values))
     )
 
     assert parsed["inverters"][PARSED_ID]["Pmax"] == pmax
@@ -1210,7 +1214,7 @@ def test_single_phase_inverter_keeps_a_negative_pmax_that_is_not_the_sentinel(
 def test_new_format_optimizer_reads_the_temperature_from_one_byte() -> None:
     extra = bytes([0x10, 0x01, 0xF6, 0xAA])
 
-    parsed = se.data.parseDeviceData(
+    parsed = se.data.parse_device_data(
         device(0x0080, 0x0A00DEF0, new_optimizer_payload(258, extra))
     )
 
@@ -1222,7 +1226,7 @@ def test_s440_optimizer_reads_the_current_from_both_nibbles() -> None:
         0x155, 0x2AA, 0x5A7
     )
 
-    parsed = se.data.parseDeviceData(
+    parsed = se.data.parse_device_data(
         device(0x0082, 0x0A00DEF0, data + b"\xaa" * 5)
     )
 
@@ -1233,7 +1237,7 @@ def test_s440_optimizer_reads_the_current_from_both_nibbles() -> None:
 def test_s440_optimizer_uptime_is_unsigned() -> None:
     data = new_optimizer_payload(0xFFFF, b"\xaa" * 5)
 
-    parsed = se.data.parseDeviceData(device(0x0082, 0x0A00DEF0, data))
+    parsed = se.data.parse_device_data(device(0x0082, 0x0A00DEF0, data))
 
     assert parsed["optimizers"]["A00DEF0"]["Uptime"] == 0xFFFF
 
@@ -1249,7 +1253,7 @@ def test_format_date_time_logs_the_reason_for_an_invalid_stamp(
     with pytest.raises(error_type) as raised:
         time.localtime(stamp)  # type: ignore[arg-type]  # a wrong type is the test
 
-    assert se.data.formatDateTime(stamp) == "invalid"  # type: ignore[arg-type]  # a wrong type is the test
+    assert se.data.format_date_time(stamp) == "invalid"  # type: ignore[arg-type]  # a wrong type is the test
 
     assert caplog.messages == [f"Invalid timestamp: {stamp} {raised.value}"]
 
@@ -1261,15 +1265,17 @@ def test_dev_data_dict_logs_the_reason_for_an_invalid_stamp(
     with pytest.raises(OverflowError) as raised:
         time.localtime(2**70)
 
-    se.data.devDataDict("ABC", ["Date", "Time", "ID", "One"], [2**70, 5])
+    se.data.dev_data_dict("ABC", ["Date", "Time", "ID", "One"], [2**70, 5])
 
     assert caplog.messages == [f"Invalid timestamp: {2**70} {raised.value}"]
 
 
 @pytest.fixture(autouse=True)
 def restore_the_explorer(monkeypatch: pytest.MonkeyPatch) -> None:
-    explorer = se.datadevices.ParseDevice_Explorer
+    explorer = se.datadevices.ParseDeviceExplorer
     monkeypatch.setattr(
-        explorer, "_itemNames", list(vars(explorer)["_itemNames"])
+        explorer, "_item_names", list(vars(explorer)["_item_names"])
     )
-    monkeypatch.setattr(explorer, "defn", list(vars(explorer)["defn"]))
+    monkeypatch.setattr(
+        explorer, "field_defs", list(vars(explorer)["field_defs"])
+    )

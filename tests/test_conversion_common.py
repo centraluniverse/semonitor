@@ -19,7 +19,7 @@ def unwrap() -> Callable[..., Any]:
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    unwrap: Callable[..., Any] = module.unwrap_metricsDict
+    unwrap: Callable[..., Any] = module.unwrap_metrics_dict
     return unwrap
 
 

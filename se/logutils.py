@@ -39,7 +39,7 @@ class SeLogger(logging.Logger):
         direction: str,
         seq: int,
         msg: bytes | bytearray,
-        endPoint: str | None = "",
+        end_point: str | None = "",
     ) -> None:
         """Log an incoming or outgoing data message, and its raw data."""
         # Call the internal _log() method to report the caller properly.
@@ -48,7 +48,7 @@ class SeLogger(logging.Logger):
         self._log(
             logging.DEBUG,
             "%s %s message: %s length: %s",
-            (endPoint, direction, seq, len(msg)),
+            (end_point, direction, seq, len(msg)),
         )
         if self.isEnabledFor(LOG_LEVEL_RAW):
             for line in format_data(msg):
@@ -80,17 +80,17 @@ def get_logger(name: str) -> SeLogger:
     return cast("SeLogger", logging.getLogger(name))
 
 
-def setState(state: dict[str, Any], item: str, value: Any) -> None:
+def set_state(state: dict[str, Any], item: str, value: Any) -> None:
     """Store value under item in state, with the current time."""
     state[item] = [time.time(), value]
 
 
-def dumpState(state: dict[str, Any]) -> None:
+def dump_state(state: dict[str, Any]) -> None:
     """
     Log the state variables, and the stack traces of all threads.
 
     Args:
-        state: A dict of state variables, as set by setState.
+        state: A dict of state variables, as set by set_state.
     """
     logger = logging.getLogger(__name__)
     logger.info("state:")
@@ -101,8 +101,8 @@ def dumpState(state: dict[str, Any]) -> None:
             item,
             state[item][1],
         )
-    for threadId, stack in sys._current_frames().items():  # noqa: SLF001  # no public way to get the stacks
-        logger.info("ThreadID: %s", threadId)
+    for thread_id, stack in sys._current_frames().items():  # noqa: SLF001  # no public way to get the stacks
+        logger.info("ThreadID: %s", thread_id)
         for filename, lineno, name, line in traceback.extract_stack(stack):
             logger.info(
                 '      File: "%s", line %d, in %s', filename, lineno, name

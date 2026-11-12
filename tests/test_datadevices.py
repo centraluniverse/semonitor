@@ -12,9 +12,9 @@ import se.commands
 import se.msg
 from se.datadevices import (
     ParseDevice,
-    ParseDevice_0x0022,
-    ParseDevice_0x0030,
-    ParseDevice_Explorer,
+    ParseDevice0x0022,
+    ParseDevice0x0030,
+    ParseDeviceExplorer,
     merge_update,
 )
 
@@ -235,7 +235,7 @@ METER_P2X = 50
 def recorded_messages(rec_path: Path) -> tuple[Any, ...]:
     messages = []
     for raw in rec_path.read_bytes().split(se.msg.magic)[1:]:
-        function, data = se.msg.parseMsg(raw)[3:]
+        function, data = se.msg.parse_msg(raw)[3:]
         if function != se.commands.PROT_CMD_SERVER_POST_DATA or not data:
             continue
         records = []
@@ -349,7 +349,7 @@ def comparable(device: Any) -> Any:
     }
 
 
-# Parsing changes the class level tables (a longer record adds to defn,
+# Parsing changes the class level tables (a longer record adds to field_defs,
 # the explorer adds item names), so every test gets pristine copies.
 # the parser classes are restored after each test
 pytestmark = pytest.mark.usefixtures("isolate_class_state")
@@ -357,12 +357,12 @@ pytestmark = pytest.mark.usefixtures("isolate_class_state")
 
 @pytest.fixture
 def isolate_class_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    for cls in (ParseDevice_0x0022, ParseDevice_0x0030, ParseDevice_Explorer):
-        monkeypatch.setattr(cls, "defn", list(vars(cls)["defn"]))
+    for cls in (ParseDevice0x0022, ParseDevice0x0030, ParseDeviceExplorer):
+        monkeypatch.setattr(cls, "field_defs", list(vars(cls)["field_defs"]))
     monkeypatch.setattr(
-        ParseDevice_Explorer,
-        "_itemNames",
-        list(vars(ParseDevice_Explorer)["_itemNames"]),
+        ParseDeviceExplorer,
+        "_item_names",
+        list(vars(ParseDeviceExplorer)["_item_names"]),
     )
 
 
@@ -371,16 +371,16 @@ def parse_calls(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls = []
 
     def count(cls: Any) -> None:
-        original = vars(cls)["parseDevTable"]
+        original = vars(cls)["parse_dev_table"]
 
         def counted(self: Any, data: bytes) -> None:
             calls.append(type(self).__name__)
             original(self, data)
 
-        monkeypatch.setattr(cls, "parseDevTable", counted)
+        monkeypatch.setattr(cls, "parse_dev_table", counted)
 
     count(ParseDevice)
-    count(ParseDevice_Explorer)
+    count(ParseDeviceExplorer)
     return calls
 
 
@@ -404,7 +404,7 @@ def raise_value_error(_timestamp: int) -> None:
 def test_parse_id_masks_flag_bit_and_gives_upper_case(
     se_id: int, expected: str
 ) -> None:
-    assert ParseDevice.parseId(se_id) == expected
+    assert ParseDevice.parse_id(se_id) == expected
 
 
 def test_date_and_time_stamps_use_local_time(
@@ -412,20 +412,20 @@ def test_date_and_time_stamps_use_local_time(
 ) -> None:
     stamp = 1_700_000_000  # 2023-11-14 22:13:20 UTC
 
-    assert ParseDevice.formatDateStamp(stamp) == "2023-11-14"
-    assert ParseDevice.formatTimeStamp(stamp) == "22:13:20"
-    assert ParseDevice.formatDateStamp(0) == "1970-01-01"
-    assert ParseDevice.formatTimeStamp(3661) == "01:01:01"
+    assert ParseDevice.format_date_stamp(stamp) == "2023-11-14"
+    assert ParseDevice.format_time_stamp(stamp) == "22:13:20"
+    assert ParseDevice.format_date_stamp(0) == "1970-01-01"
+    assert ParseDevice.format_time_stamp(3661) == "01:01:01"
 
     monkeypatch.setenv("TZ", "EET-2")
     time.tzset()
 
-    assert ParseDevice.formatDateStamp(stamp) == "2023-11-15"
-    assert ParseDevice.formatTimeStamp(stamp) == "00:13:20"
+    assert ParseDevice.format_date_stamp(stamp) == "2023-11-15"
+    assert ParseDevice.format_time_stamp(stamp) == "00:13:20"
 
 
 @pytest.mark.parametrize(
-    "method", [ParseDevice.formatDateStamp, ParseDevice.formatTimeStamp]
+    "method", [ParseDevice.format_date_stamp, ParseDevice.format_time_stamp]
 )
 def test_unrepresentable_time_stamp_is_reported_as_invalid(
     caplog: pytest.LogCaptureFixture, method: Callable[..., Any]
@@ -470,16 +470,16 @@ def test_unrepresentable_time_stamp_is_reported_as_invalid(
     ],
 )
 def test_hex_data_wraps_after_16_bytes(data: bytes, expected: str) -> None:
-    assert ParseDevice.hexData(data) == expected
+    assert ParseDevice.hex_data(data) == expected
 
 
 @pytest.mark.parametrize("data", [b"", b"\x00", bytes(range(40))])
 def test_unhex_data_inverts_hex_data(data: bytes) -> None:
-    assert ParseDevice.unhexData(ParseDevice.hexData(data)) == data
+    assert ParseDevice.unhex_data(ParseDevice.hex_data(data)) == data
 
 
 def test_unhex_data_ignores_spaces_and_separators() -> None:
-    assert ParseDevice.unhexData("00 01 | ff") == b"\x00\x01\xff"
+    assert ParseDevice.unhex_data("00 01 | ff") == b"\x00\x01\xff"
 
 
 # --- unknown devices (real records) ------------------------------------------
@@ -490,7 +490,7 @@ def test_unknown_device_is_parsed_as_timestamp_plus_hex() -> None:
 
     assert type(dev) is ParseDevice
     assert comparable(dev) == table_expected(0x0018)
-    assert dev.defnLen == dev["devLen"]
+    assert dev.field_defs_len == dev["devLen"]
 
 
 def test_unknown_device_hex_wraps_every_16_bytes() -> None:
@@ -538,11 +538,11 @@ def test_unknown_devices_of_different_length_do_not_share_definitions(
     short_dev = ParseDevice(short_record)
     again = ParseDevice(table_record(0x0043))
 
-    assert short_dev["Undeciphered_data"] == ParseDevice.hexData(
+    assert short_dev["Undeciphered_data"] == ParseDevice.hex_data(
         payload_of(short_record)[4:]
     )
     assert long_dev == again
-    assert ParseDevice.defn == []  # the shared definition is under test
+    assert ParseDevice.field_defs == []  # the shared definition is under test
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
@@ -556,7 +556,7 @@ def test_unknown_device_is_wrapped_by_type_and_id(record: bytes) -> None:
 
 
 def test_base_class_has_no_exported_items() -> None:
-    assert ParseDevice.itemNames() == []
+    assert ParseDevice.item_names() == []
 
 
 # --- batteries (0x0030) ------------------------------------------------------
@@ -565,9 +565,9 @@ def test_base_class_has_no_exported_items() -> None:
 def test_battery_record_is_decoded() -> None:
     dev = ParseDevice(table_record(0x0030))
 
-    assert type(dev) is ParseDevice_0x0030
+    assert type(dev) is ParseDevice0x0030
     assert comparable(dev) == table_expected(0x0030)
-    assert dev.defnLen == dev["devLen"]
+    assert dev.field_defs_len == dev["devLen"]
 
 
 @pytest.mark.parametrize("record", BATTERIES)
@@ -611,8 +611,8 @@ def test_trailing_bytes_become_a_part_of_the_battery_definition(
 ) -> None:
     ParseDevice(resized(record, payload_of(record) + b"\x01"))
 
-    assert ParseDevice_0x0030.itemNames()[-1] == "Undeciphered_data"
-    assert sum(item[0] for item in ParseDevice_0x0030.defn) == (  # idem
+    assert ParseDevice0x0030.item_names()[-1] == "Undeciphered_data"
+    assert sum(item[0] for item in ParseDevice0x0030.field_defs) == (  # idem
         len(payload_of(record)) + 1
     )
 
@@ -640,7 +640,7 @@ def test_battery_shorter_than_its_definition_is_rejected(record: bytes) -> None:
 
 
 def test_battery_item_names_are_the_exported_fields() -> None:
-    assert ParseDevice_0x0030.itemNames() == [
+    assert ParseDevice0x0030.item_names() == [
         "Date",
         "Time",
         "batteryId",
@@ -674,7 +674,7 @@ def test_battery_with_nonzero_unused_field_logs_failed_hypothesis(
     # A set, the count is for test_failed_hypothesis_is_logged_once.
     assert set(caplog.messages) == {
         (
-            f"Failed hypothesis ParseDevice_0x0030 {plain['Date']} "
+            f"Failed hypothesis ParseDevice0x0030 {plain['Date']} "
             f"{plain['Time']}"
             " : abs(self['AlwaysZero_48_float']) < 10**25 is not True"
         )
@@ -721,9 +721,9 @@ def test_recorded_batteries_and_meters_satisfy_the_hypotheses(
 def test_meter_grid_record_is_decoded() -> None:
     dev = ParseDevice(table_record(0x0022, 5))
 
-    assert type(dev) is ParseDevice_0x0022
+    assert type(dev) is ParseDevice0x0022
     assert comparable(dev) == table_expected(0x0022, 5)
-    assert dev.defnLen == dev["devLen"]
+    assert dev.field_defs_len == dev["devLen"]
 
 
 def test_meter_consumption_record_has_interval_data_only() -> None:
@@ -765,11 +765,11 @@ def test_meter_power_below_minus_3e38_is_not_a_number(
         assert dev["P2X"] == struct.unpack("<f", struct.pack("<f", p2x))[0]
 
 
-def test_p2x_of_exactly_minus_3e38_is_nan() -> None:
-    dev = ParseDevice_0x0022.__new__(ParseDevice_0x0022, b"")
+def test_p2x_of_exactly_minus_3e38_is_kept() -> None:
+    dev = dict.__new__(ParseDevice0x0022)
     dev["P2X"] = -3 * 10**38
 
-    dev.codeDerivations()
+    dev.code_derivations()
 
     assert dev["P2X"] == -3 * 10**38
 
@@ -842,7 +842,7 @@ def test_meter_with_nonzero_padding_logs_failed_hypothesis(
 
     assert set(caplog.messages) == {
         (
-            f"Failed hypothesis ParseDevice_0x0022 {plain['Date']} "
+            f"Failed hypothesis ParseDevice0x0022 {plain['Date']} "
             f"{plain['Time']}"
             " : self['AlwaysZero_off26_int2'] == 0 is not True"
         )
@@ -850,7 +850,7 @@ def test_meter_with_nonzero_padding_logs_failed_hypothesis(
 
 
 def test_meter_item_names_are_the_exported_fields() -> None:
-    assert ParseDevice_0x0022.itemNames() == [
+    assert ParseDevice0x0022.item_names() == [
         "Date",
         "Time",
         "recType",
@@ -908,7 +908,7 @@ def test_derived_items_get_their_defaults(
     monkeypatch: pytest.MonkeyPatch, record: bytes
 ) -> None:
     monkeypatch.setattr(
-        ParseDevice_0x0022,
+        ParseDevice0x0022,
         "_derivn",
         [
             ["Extra", 0.5, True, "net power"],
@@ -926,12 +926,12 @@ def test_derived_items_are_exported_after_the_defined_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        ParseDevice_0x0022,
+        ParseDevice0x0022,
         "_derivn",
         [["Extra", 0, True, "shown"], ["Hidden", 0, False, "not shown"]],
     )
 
-    names = ParseDevice_0x0022.itemNames()
+    names = ParseDevice0x0022.item_names()
 
     assert names[-1] == "Extra"
     assert "Hidden" not in names
@@ -944,8 +944,8 @@ def test_derived_items_are_exported_after_the_defined_ones(
 @pytest.mark.parametrize(
     ("method", "key", "placeholder"),
     [
-        ("formatDateStamp", "Date", "1970-01-01"),
-        ("formatTimeStamp", "Time", "00:00:01"),
+        ("format_date_stamp", "Date", "1970-01-01"),
+        ("format_time_stamp", "Time", "00:00:01"),
     ],
 )
 def test_timestamp_that_cannot_be_formatted_gets_a_placeholder(
@@ -988,23 +988,23 @@ def test_explorer_parses_unknown_device_every_way_it_can(record: bytes) -> None:
 
     dev = ParseDevice(record, explorer=True)
 
-    assert type(dev) is ParseDevice_Explorer
+    assert type(dev) is ParseDeviceExplorer
     assert dev["seType"] == "0x0018"
     assert dev["seId"] == plain["seId"]
     assert dev["devLen"] == len(payload)
     assert dev["devType"] == "explore_0x0018"
-    assert dev["AllAsHex"] == ParseDevice.hexData(payload)
-    assert dev["offset000_1_hex1"] == ParseDevice.hexData(payload[:1])
-    assert dev["offset000_1_hex2"] == ParseDevice.hexData(payload[:2])
+    assert dev["AllAsHex"] == ParseDevice.hex_data(payload)
+    assert dev["offset000_1_hex1"] == ParseDevice.hex_data(payload[:1])
+    assert dev["offset000_1_hex2"] == ParseDevice.hex_data(payload[:2])
     assert dev["offset000_4_int2"] == struct.unpack_from("<H", payload)[0]
-    assert dev["offset000_1_hex4"] == ParseDevice.hexData(payload[:4])
+    assert dev["offset000_1_hex4"] == ParseDevice.hex_data(payload[:4])
     assert dev["offset000_3_float_LE"] == struct.unpack("<f", payload[:4])[0]
     assert dev["offset000_3_float_BE"] == struct.unpack(">f", payload[:4])[0]
     assert dev["offset000_4_int4"] == struct.unpack_from("<I", payload)[0]
     assert dev["Date_offset000"] == plain["Date"]
     assert dev["Time_offset000"] == plain["Time"]
     assert dev["offset004_4_int2"] == struct.unpack_from("<H", payload, 4)[0]
-    assert dev.defnLen == len(payload)
+    assert dev.field_defs_len == len(payload)
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
@@ -1015,7 +1015,7 @@ def test_explorer_takes_date_and_time_from_the_first_offset(
 
     assert dev["Date"] == ParseDevice(record)["Date"]
     assert dev["Time"] == ParseDevice(record)["Time"]
-    assert dev["Date_offset002"] == ParseDevice.formatDateStamp(
+    assert dev["Date_offset002"] == ParseDevice.format_date_stamp(
         dev["offset002_4_int4"]
     )
     assert dev["Date_offset002"] != dev["Date"]
@@ -1043,14 +1043,14 @@ def test_explorer_only_parses_the_bytes_that_exist(
         for offset, kinds in layout.items()
         for kind in kinds
     }
-    assert dev.defnLen == dev_len
+    assert dev.field_defs_len == dev_len
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
 def test_explorer_item_names_list_everything_it_parsed(record: bytes) -> None:
     ParseDevice(resized(record, payload_of(record)[:2]), explorer=True)
 
-    names = ParseDevice_Explorer.itemNames()
+    names = ParseDeviceExplorer.item_names()
 
     assert list(dict.fromkeys(names)) == [
         "seType",
@@ -1068,7 +1068,7 @@ def test_explorer_item_names_list_everything_it_parsed(record: bytes) -> None:
 def test_explorer_item_names_are_not_repeated(record: bytes) -> None:
     ParseDevice(record, explorer=True)
 
-    names = ParseDevice_Explorer.itemNames()
+    names = ParseDeviceExplorer.item_names()
 
     assert len(names) == len(set(names))
 
@@ -1080,7 +1080,7 @@ def test_explorer_parse_at_offset_beyond_the_data_adds_nothing(
     dev = ParseDevice(resized(record, payload_of(record)[:2]), explorer=True)
     before = dict(dev)
 
-    dev.parseAtOffset(payload_of(record)[:2], 2, 2)  # type: ignore[attr-defined]  # only the explorer has it
+    dev.parse_at_offset(payload_of(record)[:2], 2, 2)  # type: ignore[attr-defined]  # only the explorer has it
 
     assert dev == before
 
@@ -1113,7 +1113,7 @@ def test_explorer_marks_offsets_that_are_not_a_date(
     monkeypatch: pytest.MonkeyPatch, record: bytes
 ) -> None:
     monkeypatch.setattr(
-        ParseDevice, "formatDateStamp", staticmethod(raise_value_error)
+        ParseDevice, "format_date_stamp", staticmethod(raise_value_error)
     )
 
     dev = ParseDevice(resized(record, b"\x01\x00\x00\x00"), explorer=True)
@@ -1127,16 +1127,16 @@ def test_explorer_marks_offsets_that_are_not_a_date(
 def test_explorer_is_not_used_for_known_devices(record: bytes) -> None:
     dev = ParseDevice(record, explorer=True)
 
-    assert type(dev) is ParseDevice_0x0030
+    assert type(dev) is ParseDevice0x0030
 
 
 # --- documentation of the definitions ----------------------------------------
 
 
 def test_item_defs_describes_every_field_of_a_device() -> None:
-    text = ParseDevice_0x0030.itemDefs()
+    text = ParseDevice0x0030.item_defs()
 
-    assert "ParseDevice_0x0030 / batteries_0x0030 parses data blocks" in text
+    assert "ParseDevice0x0030 / batteries_0x0030 parses data blocks" in text
     assert "seType = 0x0030." in text
     assert "batteryId" in text
     assert "identifier for this battery" in text
@@ -1144,7 +1144,7 @@ def test_item_defs_describes_every_field_of_a_device() -> None:
 
 
 def test_item_defs_lists_the_byte_offset_of_each_field() -> None:
-    lines = ParseDevice_0x0030.itemDefs().splitlines()
+    lines = ParseDevice0x0030.item_defs().splitlines()
 
     battery_id = next(line for line in lines if "batteryId" in line)
     vdc = next(line for line in lines if "| Vdc" in line)
@@ -1156,29 +1156,29 @@ def test_item_defs_describes_derived_items(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        ParseDevice_0x0022, "_derivn", [["Extra", 0.5, True, "net power"]]
+        ParseDevice0x0022, "_derivn", [["Extra", 0.5, True, "net power"]]
     )
 
-    text = ParseDevice_0x0022.itemDefs()
+    text = ParseDevice0x0022.item_defs()
 
     assert "Derived items" in text
     assert "(default=0.5) net power" in text
 
 
 def test_item_defs_of_base_class_describes_all_known_devices() -> None:
-    text = ParseDevice.itemDefs()
+    text = ParseDevice.item_defs()
 
     assert f"seType = {0xFFFF:#06x}." in text
-    assert "ParseDevice_0x0030 / batteries_0x0030 parses" in text
-    assert "ParseDevice_0x0022 / meters_0x0022 parses" in text
+    assert "ParseDevice0x0030 / batteries_0x0030 parses" in text
+    assert "ParseDevice0x0022 / meters_0x0022 parses" in text
     assert "parses data blocks with any unrecognized seType" in text
 
 
 def test_item_defs_of_explorer_explains_how_it_works() -> None:
-    text = ParseDevice_Explorer.itemDefs()
+    text = ParseDeviceExplorer.item_defs()
 
     assert text.startswith(
-        f"\n\nParseDevice_Explorer / explore_{0xFFFF:#06x} parses data blocks"
+        f"\n\nParseDeviceExplorer / explore_{0xFFFF:#06x} parses data blocks"
         " with any unrecognized seType."
     )
     assert "Item names are generated automatically" in text
@@ -1358,7 +1358,7 @@ def test_recorded_devices_merge_to_the_golden_devices(
 
 def test_recorded_device_types_are_those_of_the_samples() -> None:
     found = {
-        ParseDevice(rec).devType  # the type of the record is under test
+        ParseDevice(rec).dev_type  # the type of the record is under test
         for sample in SAMPLES
         for message in parsed_by_parse_device(
             GOLDEN_DIR / "rec" / f"{sample}.rec"
@@ -1379,7 +1379,7 @@ def test_recorded_device_types_are_those_of_the_samples() -> None:
 
 
 @pytest.mark.parametrize(
-    "method", [ParseDevice.formatDateStamp, ParseDevice.formatTimeStamp]
+    "method", [ParseDevice.format_date_stamp, ParseDevice.format_time_stamp]
 )
 def test_invalid_time_stamp_is_logged_with_the_reason(
     monkeypatch: pytest.MonkeyPatch,
@@ -1404,7 +1404,7 @@ def test_device_type_with_the_high_bit_set_is_read_unsigned() -> None:
     dev = ParseDevice(data)
 
     assert dev["seType"] == "0x8001"
-    assert dev.devType == "Unknown_device_0x8001"
+    assert dev.dev_type == "Unknown_device_0x8001"
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
@@ -1414,11 +1414,11 @@ def test_undeciphered_tail_is_documented_as_unknown_as_yet(
     dev = ParseDevice(record)
     tail = len(payload_of(record)) - 4
 
-    assert dev.defn[-1] == [
+    assert dev.field_defs[-1] == [
         tail,
         "hex",
         "Undeciphered_data",
-        ParseDevice.hexData,
+        ParseDevice.hex_data,
         True,
         "unknown as yet",
     ]
@@ -1449,7 +1449,7 @@ def test_explorer_keeps_the_device_type_and_serial_unsigned() -> None:
     dev = ParseDevice(data, explorer=True)
 
     assert dev["seType"] == "0x8001"
-    assert dev.devType == "explore_0x8001"
+    assert dev.dev_type == "explore_0x8001"
     assert dev.se_type == 0x8001
     assert list(dev.wrap_in_ids()["explore_0x8001"]) == [0x7F104920]
 
@@ -1468,7 +1468,7 @@ def test_explorer_item_names_cover_every_parsing_at_each_offset(
 ) -> None:
     ParseDevice(resized(record, payload_of(record)[:4]), explorer=True)
 
-    names = ParseDevice_Explorer.itemNames()
+    names = ParseDeviceExplorer.item_names()
 
     assert list(dict.fromkeys(names)) == [
         "seType",
@@ -1491,8 +1491,8 @@ def test_explorer_item_names_cover_every_parsing_at_each_offset(
 
 
 def test_item_defs_of_explorer_is_its_exact_help_text() -> None:
-    assert ParseDevice_Explorer.itemDefs() == (
-        f"\n\nParseDevice_Explorer / explore_{0xFFFF:#06x} parses data blocks"
+    assert ParseDeviceExplorer.item_defs() == (
+        f"\n\nParseDeviceExplorer / explore_{0xFFFF:#06x} parses data blocks"
         " with any unrecognized seType.\n"
         f"{'=' * 80}\n"
         "Each pair/quadruple of bytes is parsed multiple times, using"
@@ -1521,7 +1521,7 @@ def item_line(
 
 
 ITEM_DEFS_TITLE = (
-    "\n\nParseDevice_0x0022 / meters_0x0022 parses data blocks"
+    "\n\nParseDevice0x0022 / meters_0x0022 parses data blocks"
     " with seType = 0x0022.\n" + "=" * 80
 )
 ITEM_DEFS_COLUMNS = [
@@ -1534,18 +1534,18 @@ def test_item_defs_tabulates_each_field_with_its_byte_and_word(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        ParseDevice_0x0022,
-        "defn",
+        ParseDevice0x0022,
+        "field_defs",
         [
             [4, "L", "dateTime", "dateTime", False, "Seconds since epoch"],
             [2, "H", "Alpha", None, True, "first"],
         ],
     )
     monkeypatch.setattr(
-        ParseDevice_0x0022, "_derivn", [["Extra", "0.5", True, "net power"]]
+        ParseDevice0x0022, "_derivn", [["Extra", "0.5", True, "net power"]]
     )
 
-    assert ParseDevice_0x0022.itemDefs() == "\n".join(
+    assert ParseDevice0x0022.item_defs() == "\n".join(
         [
             ITEM_DEFS_TITLE,
             "Items are:",
@@ -1564,11 +1564,11 @@ def test_item_defs_lists_a_single_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        ParseDevice_0x0022, "defn", [[2, "H", "Solo", None, True, "only"]]
+        ParseDevice0x0022, "field_defs", [[2, "H", "Solo", None, True, "only"]]
     )
-    monkeypatch.setattr(ParseDevice_0x0022, "_derivn", [])
+    monkeypatch.setattr(ParseDevice0x0022, "_derivn", [])
 
-    assert ParseDevice_0x0022.itemDefs() == "\n".join(
+    assert ParseDevice0x0022.item_defs() == "\n".join(
         [
             ITEM_DEFS_TITLE,
             "Items are:",

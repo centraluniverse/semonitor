@@ -248,7 +248,7 @@ def test_send_waits_afterwards_to_not_swamp_carbon(
     assert env.sleeps[0] > 0
 
 
-# --- getJsonStr --------------------------------------------------------------
+# --- get_json_str -------------------------------------------------------------
 
 
 class Source:
@@ -260,7 +260,7 @@ class Source:
 
 
 def test_get_json_str_reads_a_line(monkeypatch: pytest.MonkeyPatch) -> None:
-    get = load(monkeypatch)["getJsonStr"]
+    get = load(monkeypatch)["get_json_str"]
 
     assert get(Source("{}\n"), following=False) == "{}\n"
 
@@ -268,7 +268,7 @@ def test_get_json_str_reads_a_line(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_get_json_str_gives_an_empty_string_at_the_end_when_not_following(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    get = load(monkeypatch)["getJsonStr"]
+    get = load(monkeypatch)["get_json_str"]
 
     assert get(Source(), following=False) == ""
     assert env.sleeps == []
@@ -277,7 +277,7 @@ def test_get_json_str_gives_an_empty_string_at_the_end_when_not_following(
 def test_get_json_str_waits_for_more_data_when_following(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    get = load(monkeypatch)["getJsonStr"]
+    get = load(monkeypatch)["get_json_str"]
 
     assert get(Source("", "", "{}\n"), following=True) == "{}\n"
     assert len(env.sleeps) == 2
@@ -286,7 +286,7 @@ def test_get_json_str_waits_for_more_data_when_following(
 def test_get_json_str_does_not_wait_when_there_already_is_data(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    get = load(monkeypatch)["getJsonStr"]
+    get = load(monkeypatch)["get_json_str"]
 
     get(Source("{}\n"), following=True)
 

@@ -42,8 +42,8 @@ SEQ_FILE_NAME = "seseq.dat"
 SEQ_NUMBER_MAX = 0xFFFF
 
 # global variables
-threadLock = threading.Lock()  # lock to synchronize reads and writes
-masterEvent = threading.Event()  # event to signal RS485 master release
+thread_lock = threading.Lock()  # lock to synchronize reads and writes
+master_event = threading.Event()  # event to signal RS485 master release
 
 
 @dataclasses.dataclass
@@ -64,7 +64,7 @@ def terminate(code: int = 0, msg: str | bytes = b"") -> NoReturn:
     sys.exit(code)
 
 
-def readData(
+def read_data(
     args: argparse.Namespace, mode: RunMode, state: dict[str, Any], files: Files
 ) -> None:
     """
@@ -74,30 +74,30 @@ def readData(
     process is logged and re-raised only if the xerror option is set.
     """
     eof = False
-    if mode.passiveMode:
+    if mode.passive_mode:
         # skip data until the start of the first complete message
-        (msg, eof) = se.msg.readMsg(files.data, files.rec, mode, state)
+        (msg, eof) = se.msg.read_msg(files.data, files.rec, mode, state)
     while not eof:
-        (msg, eof) = se.msg.readMsg(files.data, files.rec, mode, state)
+        (msg, eof) = se.msg.read_msg(files.data, files.rec, mode, state)
         if eof:  # end of file
             logger.info("End of file")
         if msg == b"\x00" * len(msg):  # ignore messages containing all zeros
             logger.data(msg)
         else:
-            with threadLock:
-                se.logutils.setState(state, "threadLock", value=True)
+            with thread_lock:
+                se.logutils.set_state(state, "threadLock", value=True)
                 try:
-                    processMsg(msg, args, mode, state, files)
+                    process_msg(msg, args, mode, state, files)
                 except Exception as ex:
                     logger.info("Failed to parse message: %s", ex)
                     for line in se.logutils.format_data(msg):
                         logger.data(line)
                     if args.xerror:
                         raise
-                se.logutils.setState(state, "threadLock", value=False)
+                se.logutils.set_state(state, "threadLock", value=False)
 
 
-def processMsg(
+def process_msg(
     msg: bytes,
     args: argparse.Namespace,
     mode: RunMode,
@@ -111,26 +111,26 @@ def processMsg(
     is sent when one is due.
     """
     # parse the message
-    (msgSeq, fromAddr, toAddr, function, data) = se.msg.parseMsg(msg)
+    (msg_seq, from_addr, to_addr, function, data) = se.msg.parse_msg(msg)
     if function == 0:
         # message could not be processed
         logger.data("Ignoring this message")
         for line in se.logutils.format_data(data):
             logger.data(line)
     else:
-        msgData = se.data.parseData(function, data)
+        msg_data = se.data.parse_data(function, data)
         if (
             function == se.commands.PROT_CMD_SERVER_POST_DATA and data
         ):  # performance data
             # write performance data to output file
-            se.data.writeData(msgData, files.out)
-        if mode.masterMode:  # send reply
-            (replyFunction, replyData) = master_reply(function, state)
-            if replyFunction:
-                reply = se.msg.formatMsg(
-                    msgSeq, toAddr, fromAddr, replyFunction, replyData
+            se.data.write_data(msg_data, files.out)
+        if mode.master_mode:  # send reply
+            (reply_function, reply_data) = master_reply(function, state)
+            if reply_function:
+                reply = se.msg.format_msg(
+                    msg_seq, to_addr, from_addr, reply_function, reply_data
                 )
-                se.msg.sendMsg(files.data, reply, files.rec)
+                se.msg.send_msg(files.data, reply, files.rec)
 
 
 def master_reply(function: int, state: dict[str, Any]) -> tuple[int, bytes]:
@@ -157,41 +157,41 @@ def master_reply(function: int, state: dict[str, Any]) -> tuple[int, bytes]:
         # set time
         return (
             se.commands.PROT_RESP_SERVER_GMT,
-            se.data.formatTime(
+            se.data.format_time(
                 int(time.time()),
                 (time.localtime().tm_hour - time.gmtime().tm_hour) * 60 * 60,
             ),
         )
     if function == se.commands.PROT_RESP_POLESTAR_MASTER_GRANT_ACK:
         # RS485 master release
-        masterEvent.set()
-        se.logutils.setState(state, "masterEvent", masterEvent.is_set())
+        master_event.set()
+        se.logutils.set_state(state, "masterEvent", master_event.is_set())
     return (0, b"")
 
 
-def masterCommands(
+def master_commands(
     state: dict[str, Any],
-    dataFile: DataFile,
-    recFile: BinaryIO | None,
-    slaveAddrs: list[str],
+    data_file: DataFile,
+    rec_file: BinaryIO | None,
+    slave_addrs: list[str],
 ) -> None:
     """
     Run the RS485 master loop, granting the bus to each slave in turn.
 
     Runs forever, pausing MASTER_MSG_INTERVAL seconds after each round.
     """
-    se.logutils.setState(state, "masterThread", value=True)
+    se.logutils.set_state(state, "masterThread", value=True)
     while True:
-        for slaveAddr in slaveAddrs:
-            masterGrant(state, dataFile, recFile, slaveAddr)
+        for slave_addr in slave_addrs:
+            master_grant(state, data_file, rec_file, slave_addr)
         time.sleep(MASTER_MSG_INTERVAL)
 
 
-def masterGrant(
+def master_grant(
     state: dict[str, Any],
-    dataFile: DataFile,
-    recFile: BinaryIO | None,
-    slaveAddr: str,
+    data_file: DataFile,
+    rec_file: BinaryIO | None,
+    slave_addr: str,
 ) -> None:
     """
     Grant the RS485 bus to a slave and wait for it to release the bus.
@@ -199,42 +199,42 @@ def masterGrant(
     The wait ends when the slave acknowledges the grant or when
     MASTER_MSG_TIMEOUT seconds have passed.
     """
-    with threadLock:
-        se.logutils.setState(state, "threadLock", value=True)
+    with thread_lock:
+        se.logutils.set_state(state, "threadLock", value=True)
         # grant control of the bus to the slave
-        se.msg.sendMsg(
-            dataFile,
-            se.msg.formatMsg(
-                nextSeq(),
+        se.msg.send_msg(
+            data_file,
+            se.msg.format_msg(
+                next_seq(),
                 MASTER_ADDR,
-                int(slaveAddr, 16),
+                int(slave_addr, 16),
                 se.commands.PROT_CMD_POLESTAR_MASTER_GRANT,
             ),
-            recFile,
+            rec_file,
         )
-        se.logutils.setState(state, "threadLock", value=False)
+        se.logutils.set_state(state, "threadLock", value=False)
 
-    def masterTimerExpire() -> None:
+    def master_timer_expire() -> None:
         logger.debug("RS485 master ack timeout")
-        masterEvent.set()
-        se.logutils.setState(state, "masterEvent", masterEvent.is_set())
-        se.logutils.setState(state, "masterTimer", value=False)
+        master_event.set()
+        se.logutils.set_state(state, "masterEvent", master_event.is_set())
+        se.logutils.set_state(state, "masterTimer", value=False)
 
     # start a timeout to release the bus if the slave doesn't respond
-    masterTimer = threading.Timer(MASTER_MSG_TIMEOUT, masterTimerExpire)
-    masterTimer.start()
-    se.logutils.setState(state, "masterTimer", value=True)
+    master_timer = threading.Timer(MASTER_MSG_TIMEOUT, master_timer_expire)
+    master_timer.start()
+    se.logutils.set_state(state, "masterTimer", value=True)
     # wait for slave to release the bus
-    masterEvent.clear()
-    se.logutils.setState(state, "masterEvent", masterEvent.is_set())
-    masterEvent.wait()
-    se.logutils.setState(state, "masterEvent", masterEvent.is_set())
+    master_event.clear()
+    se.logutils.set_state(state, "masterEvent", master_event.is_set())
+    master_event.wait()
+    se.logutils.set_state(state, "masterEvent", master_event.is_set())
     # cancel the timeout
-    masterTimer.cancel()
-    se.logutils.setState(state, "masterTimer", value=False)
+    master_timer.cancel()
+    se.logutils.set_state(state, "masterTimer", value=False)
 
 
-def doCommands(
+def do_commands(
     args: argparse.Namespace, mode: RunMode, state: dict[str, Any], files: Files
 ) -> None:
     """
@@ -247,11 +247,11 @@ def doCommands(
         function = int(command[0], 16)
         struct_fmt = "<" + "".join(c[0] for c in command[1:])
         params = [int(p[1:], 16) for p in command[1:]]
-        seq = nextSeq()
+        seq = next_seq()
         # send the command
-        se.msg.sendMsg(
+        se.msg.send_msg(
             files.data,
-            se.msg.formatMsg(
+            se.msg.format_msg(
                 seq,
                 MASTER_ADDR,
                 int(args.slaves[0], 16),
@@ -260,20 +260,20 @@ def doCommands(
             ),
             files.rec,
         )
-        if mode.masterMode:  # send RS485 master command
+        if mode.master_mode:  # send RS485 master command
             # grant control of the bus to the slave
-            masterGrant(state, files.data, files.rec, args.slaves[0])
+            master_grant(state, files.data, files.rec, args.slaves[0])
         # wait for the response to the command
-        (msg, _eof) = se.msg.readMsg(files.data, files.rec, mode, state)
-        (_msgSeq, _fromAddr, _toAddr, response, data) = se.msg.parseMsg(msg)
-        msgData = se.data.parseData(response, data)
+        (msg, _eof) = se.msg.read_msg(files.data, files.rec, mode, state)
+        (_msg_seq, _from_addr, _to_addr, response, data) = se.msg.parse_msg(msg)
+        msg_data = se.data.parse_data(response, data)
         # write response to output file
-        se.data.writeData(
+        se.data.write_data(
             {
                 "command": function,
                 "response": response,
                 "sequence": seq,
-                "data": msgData,
+                "data": msg_data,
             },
             files.out,
         )
@@ -281,18 +281,18 @@ def doCommands(
         time.sleep(COMMAND_DELAY)
 
 
-def startMaster(args: tuple[Any, ...]) -> None:
+def start_master(args: tuple[Any, ...]) -> None:
     """Start the daemon thread that sends the RS485 master commands."""
     # start a thread to send RS485 master commands
-    masterThread = threading.Thread(
-        name=MASTER_THREAD_NAME, target=masterCommands, args=args
+    master_thread = threading.Thread(
+        name=MASTER_THREAD_NAME, target=master_commands, args=args
     )
-    masterThread.daemon = True
-    masterThread.start()
+    master_thread.daemon = True
+    master_thread.start()
     logger.info("starting %s", MASTER_THREAD_NAME)
 
 
-def readInput(
+def read_input(
     args: argparse.Namespace, mode: RunMode, state: dict[str, Any], files: Files
 ) -> bool:
     """
@@ -302,41 +302,40 @@ def readInput(
         True at the end of the input, False when reading the input failed.
     """
     try:
-        readData(args, mode, state, files)
+        read_data(args, mode, state, files)
     except OSError as ex:
         error = ex
     else:
         return True
-    se.files.closeData(files.data)
+    se.files.close_data(files.data)
     logger.error("Reading %s failed: %s", files.data.name, error)
     return False
 
 
-def readPassive(
+def read_passive(
     args: argparse.Namespace, mode: RunMode, state: dict[str, Any], files: Files
 ) -> None:
     """Read the input to its end, and exit with an error if that fails."""
-    if not readInput(args, mode, state, files):
+    if not read_input(args, mode, state, files):
         terminate(1, "Reading the input failed, exiting")
 
 
-# wait until keyboard interrupt
 def block(
-    state: dict[str, Any], readThread: threading.Thread | None = None
+    state: dict[str, Any], read_thread: threading.Thread | None = None
 ) -> None:
     """Sleep until a keyboard interrupt, then dump the state."""
     try:
         while True:
             # a read thread that stopped lost its input, which is an error
-            if readThread is not None and not readThread.is_alive():
-                se.logutils.dumpState(state)
+            if read_thread is not None and not read_thread.is_alive():
+                se.logutils.dump_state(state)
                 terminate(1, "Reading stopped, the input was lost")
             time.sleep(1)
     except KeyboardInterrupt:
-        se.logutils.dumpState(state)
+        se.logutils.dump_state(state)
 
 
-def nextSeq() -> int:
+def next_seq() -> int:
     """
     Return the next message sequence number and store it in the sequence file.
 
@@ -347,74 +346,78 @@ def nextSeq() -> int:
         The next sequence number.
     """
     try:
-        with Path(SEQ_FILE_NAME).open() as seqFile:
-            seq = int(seqFile.read().rstrip("\n"))
+        with Path(SEQ_FILE_NAME).open() as seq_file:
+            seq = int(seq_file.read().rstrip("\n"))
         seq += 1
         if seq > SEQ_NUMBER_MAX:
             seq = 1
     except OSError:
         seq = 1
-    with Path(SEQ_FILE_NAME).open("w") as seqFile:
-        seqFile.write(str(seq) + "\n")
+    with Path(SEQ_FILE_NAME).open("w") as seq_file:
+        seq_file.write(str(seq) + "\n")
     return seq
 
 
 def main() -> None:
     # create the state variables with timestamps
     state: dict[str, Any] = {}
-    se.logutils.setState(state, "readThread", value=False)
-    se.logutils.setState(state, "masterThread", value=False)
-    se.logutils.setState(state, "masterTimer", value=False)
-    se.logutils.setState(state, "threadLock", value=False)
-    se.logutils.setState(state, "masterEvent", value=False)
+    se.logutils.set_state(state, "readThread", value=False)
+    se.logutils.set_state(state, "masterThread", value=False)
+    se.logutils.set_state(state, "masterTimer", value=False)
+    se.logutils.set_state(state, "threadLock", value=False)
+    se.logutils.set_state(state, "masterEvent", value=False)
 
     # get the command line arguments and run mode
-    (args, mode) = se.env.getArgs()
+    (args, mode) = se.env.get_args()
 
     # open the specified data source
     logger.info("opening %s", args.datasource)
-    if mode.serialDevice:
-        dataFile: DataFile = se.files.openSerial(args.datasource, args.baudrate)
+    if mode.serial_device:
+        data_file: DataFile = se.files.open_serial(
+            args.datasource, args.baudrate
+        )
     else:
-        dataFile = se.files.openInFile(args.datasource)
+        data_file = se.files.open_in_file(args.datasource)
 
     # open the output files
-    recFile = se.files.openOutFile(args.record, "ab" if args.append else "wb")
+    rec_file = se.files.open_out_file(
+        args.record, "ab" if args.append else "wb"
+    )
     if args.outfile == "stdout":
-        outFile = sys.stdout.buffer
+        out_file = sys.stdout.buffer
     else:
-        outFile = se.files.openOutFile(
+        out_file = se.files.open_out_file(
             args.outfile, "ab" if args.append else "wb"
         )
 
-    files = Files(dataFile, outFile, recFile)
+    files = Files(data_file, out_file, rec_file)
 
     # figure out what to do based on the mode of operation
-    if mode.passiveMode:  # only reading from file or serial device
+    if mode.passive_mode:  # only reading from file or serial device
         # read until eof then terminate
-        readPassive(args, mode, state, files)
+        read_passive(args, mode, state, files)
     # reading and writing to a serial device
     elif args.commands:  # commands were specified
         # perform commands then terminate
-        doCommands(args, mode, state, files)
+        do_commands(args, mode, state, files)
     else:  # interacting over RS232 or RS485
         # start a separate thread for reading
-        readThread = threading.Thread(
+        read_thread = threading.Thread(
             name=READ_THREAD_NAME,
-            target=readInput,
+            target=read_input,
             args=(args, mode, state, files),
         )
-        readThread.daemon = True
-        readThread.start()
+        read_thread.daemon = True
+        read_thread.start()
         logger.info("starting %s", READ_THREAD_NAME)
         if args.master:  # send RS485 master commands
-            startMaster(args=(state, dataFile, recFile, args.slaves))
+            start_master(args=(state, data_file, rec_file, args.slaves))
         # wait for termination
-        block(state)
+        block(state, read_thread)
 
     # cleanup
-    se.files.closeData(dataFile)
-    se.files.closeOutFiles(recFile, outFile)
+    se.files.close_data(data_file)
+    se.files.close_out_files(rec_file, out_file)
 
 
 if __name__ == "__main__":

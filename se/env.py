@@ -24,10 +24,10 @@ logger = logging.getLogger(__name__)
 class RunMode(NamedTuple):
     """How the program behaves, derived from the arguments."""
 
-    serialDevice: bool
-    serialType: str | None  # serial device type: "2" or "4"
-    passiveMode: bool
-    masterMode: bool
+    serial_device: bool
+    serial_type: str | None  # serial device type: "2" or "4"
+    passive_mode: bool
+    master_mode: bool
     following: bool
 
 
@@ -321,7 +321,7 @@ def _log_arguments(args: argparse.Namespace) -> None:
         logger.info("%s: %s", k, value)
 
 
-def getArgs() -> tuple[argparse.Namespace, RunMode]:
+def get_args() -> tuple[argparse.Namespace, RunMode]:
     """
     Get the arguments from the command line, or argv, and validate them.
 

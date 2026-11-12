@@ -23,9 +23,9 @@ def test_golden_data_is_checked_out(golden_dir: Path, sample: str) -> None:
 
 
 def test_message_roundtrip() -> None:
-    msg = se.msg.formatMsg(1234, 0xFFFFFFFE, 0x7F104920, 0x0501, b"\x01\x02")
+    msg = se.msg.format_msg(1234, 0xFFFFFFFE, 0x7F104920, 0x0501, b"\x01\x02")
 
-    assert se.msg.parseMsg(bytes(msg)) == (
+    assert se.msg.parse_msg(bytes(msg)) == (
         1234,
         0xFFFFFFFE,
         0x7F104920,
