@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SEMONITOR = ROOT / "semonitor.py"
+SEMONITOR = ROOT / "src" / "se" / "semonitor.py"
 
 MAGIC = se.msg.magic
 MASTER_ADDR = 0xFFFFFFFE

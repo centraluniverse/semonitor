@@ -8,8 +8,8 @@ from typing import Any, Literal, Self
 
 import pytest
 
-CONVERSION = Path(__file__).resolve().parent.parent / "conversion"
-SCRIPT = CONVERSION / "se2state.py"
+CLI = Path(__file__).resolve().parent.parent / "src" / "se"
+SCRIPT = CLI / "se2state.py"
 
 
 class InputExhausted(BaseException):
@@ -39,13 +39,6 @@ pytestmark = pytest.mark.usefixtures("no_waiting")
 @pytest.fixture
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
-
-
-@pytest.fixture(autouse=True)
-def conversion_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A script finds its common.py next to itself, runpy does not add that.
-    monkeypatch.syspath_prepend(str(CONVERSION))
-    monkeypatch.delitem(sys.modules, "common", raising=False)
 
 
 def run_se2state(

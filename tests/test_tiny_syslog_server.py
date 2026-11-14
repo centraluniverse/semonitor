@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 SCRIPT = (
     Path(__file__).resolve().parent.parent
-    / "utilities"
+    / "tools"
     / "tinyPythonSyslogServer.py"
 )
 

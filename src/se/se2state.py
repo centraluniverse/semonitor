@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from common import open_input
+from se.metrics import open_input
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
