@@ -59,6 +59,7 @@ words:
   - paho
   - powerwall
   - pytestmark
+  - rlist
   - schinagl
   - signedness
   - socat
@@ -83,6 +84,7 @@ words:
   - refurb
   - testpaths
   - tryceratops
+  - wlist
   - worksteal
   # python modules and functions
   - caplog
@@ -168,6 +170,7 @@ words:
   - lffffffffffff
   - refin
   - refout
+  - xlist
   - xorout
   # class names
   - umasked

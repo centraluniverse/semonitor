@@ -10,19 +10,30 @@ from typing import NoReturn
 
 from common import unwrap_metrics_dict
 
-if __name__ == "__main__":
 
-    def deprecated(_s: str) -> NoReturn:
-        """
-        Reject a deprecated command line option with an error.
+def deprecated(_s: str) -> NoReturn:
+    """
+    Reject a deprecated command line option with an error.
 
-        Raises:
-            argparse.ArgumentTypeError: Always, with the message
-                "Deprecated option.".
-        """
-        msg = "Deprecated option."
-        raise argparse.ArgumentTypeError(msg)
+    Args:
+        _s: The value of the option, which is not used.
 
+    Raises:
+        argparse.ArgumentTypeError: Always, with the message
+            "Deprecated option.".
+    """
+    msg = "Deprecated option."
+    raise argparse.ArgumentTypeError(msg)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """
+    Write a CSV file per device type from the JSON performance data read.
+
+    Args:
+        argv: The command line arguments to use, or None for those of the
+            process.
+    """
     parser = argparse.ArgumentParser(
         description=(
             "Read a file containing JSON performance data and output a "
@@ -75,7 +86,7 @@ if __name__ == "__main__":
         help="file containing performance data in JSON format",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     devs_file = {}
 
@@ -103,3 +114,7 @@ if __name__ == "__main__":
 
                 dev_attrs["__Identifier__"] = dev_id
                 devs_file[dev_name].writerow(dev_attrs)
+
+
+if __name__ == "__main__":
+    main()

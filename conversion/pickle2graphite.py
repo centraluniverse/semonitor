@@ -51,29 +51,9 @@ def log(*args: str) -> None:
     syslog.syslog(message)
 
 
-# parameter defaults
-base = ""
-host_name = "localhost"
-# Port must be the port which Graphite (carbon) has configured to be the
-# pickle listener port.
-# The usual Graphite installation default is 2004.
-port = 2004
-devices = ["inverters", "optimizers"]
+# Time to wait, in seconds, after sending a batch (or for more data when
+# following).
 delay = 0.2
-following = False
-
-# get program arguments and options
-(opts, args) = getopt.getopt(sys.argv[1:], "b:fh:p:")
-in_file = open_input(args)
-for opt in opts:
-    if opt[0] == "-b":
-        base = opt[1] + "."
-    if opt[0] == "-h":
-        host_name = opt[1]
-    if opt[0] == "-p":
-        port = int(opt[1])
-    if opt[0] == "-f":
-        following = True
 
 
 def get_json_str(in_file: TextIO, *, following: bool) -> str:
@@ -183,7 +163,38 @@ class Pickle2Graphite(list[tuple[str, tuple[float, str]]]):
         time.sleep(delay)
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
+    """
+    Send the metrics read from the input to the Graphite pickle listener.
+
+    Args:
+        argv: The command line arguments to use, or None for those of the
+            process.
+    """
+    # parameter defaults
+    base = ""
+    host_name = "localhost"
+    # Port must be the port which Graphite (carbon) has configured to be the
+    # pickle listener port.
+    # The usual Graphite installation default is 2004.
+    port = 2004
+    following = False
+
+    # get program arguments and options
+    (opts, args) = getopt.getopt(
+        sys.argv[1:] if argv is None else argv, "b:fh:p:"
+    )
+    in_file = open_input(args)
+    for opt in opts:
+        if opt[0] == "-b":
+            base = opt[1] + "."
+        if opt[0] == "-h":
+            host_name = opt[1]
+        if opt[0] == "-p":
+            port = int(opt[1])
+        if opt[0] == "-f":
+            following = True
+
     # Timeout if no connection after 10 seconds,
     #   in which case check that Graphite is running, and the hostName and port
     #   are correct.
@@ -209,3 +220,7 @@ if __name__ == "__main__":
                 )
             json_str = get_json_str(in_file, following=following)
     graphite_socket.close()
+
+
+if __name__ == "__main__":
+    main()
