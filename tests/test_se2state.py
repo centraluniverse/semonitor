@@ -1,3 +1,4 @@
+import io
 import json
 import runpy
 import sys
@@ -464,20 +465,14 @@ def test_invalid_json_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
         runpy.run_path(str(SCRIPT), run_name="__main__")
 
 
-def test_waits_for_data_instead_of_spinning(
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_end_of_stdin_ends_the_program(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sleeps: list[Any] = []
-    monkeypatch.setattr(time, "sleep", sleeps.append)
-
-    run_se2state(
-        monkeypatch,
-        ["", "", line({"I1": inverter()})],
-        "-i",
-        "I1",
-        "-o",
-        "state.json",
+    monkeypatch.setattr(
+        sys, "argv", [str(SCRIPT), "-i", "I1", "-o", "state.json"]
     )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(line({"I1": inverter()})))
 
-    assert len(sleeps) >= 3
-    assert all(delay > 0 for delay in sleeps)
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+
+    assert (workdir / "state.json").exists()

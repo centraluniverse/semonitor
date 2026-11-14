@@ -58,10 +58,10 @@ def _output_path(args: argparse.Namespace, curtime: dt.datetime) -> str:
     return f"{args.basedir}/{args.prefix}{curstore}.json"
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Copy semonitor output lines into JSON files named by day and hour."""
     # parse the command line arguments
-    args = getargs()
+    args = getargs(argv)
 
     # Since we want to work on files and stdin. We will count the number of
     # lines that are blank. If we process 10 blank lines and we are not doing
@@ -124,9 +124,13 @@ def main() -> None:
                     sys.stderr.write(f"Looped {lreport} times at {curstr}\n")
 
 
-def getargs() -> argparse.Namespace:
+def getargs(argv: list[str] | None = None) -> argparse.Namespace:
     """
     Parse the command line arguments.
+
+    Args:
+        argv: The command line arguments to use, or None for those of the
+            process.
 
     Returns:
         The parsed command line arguments.
@@ -199,7 +203,7 @@ def getargs() -> argparse.Namespace:
         help="File to process, then exit; the default, stdin, reads piped data.",
     )
 
-    defargs = parser.parse_args()
+    defargs = parser.parse_args(argv)
     if defargs.looper and defargs.infile != "stdin":
         sys.stderr.write(
             "Warning: wait forever (-w) only applies to stdin, "

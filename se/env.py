@@ -494,7 +494,9 @@ def _log_arguments(args: argparse.Namespace) -> None:
         logger.info("%s: %s", k, value)
 
 
-def get_args() -> tuple[argparse.Namespace, RunMode]:
+def get_args(
+    argv: list[str] | None = None,
+) -> tuple[argparse.Namespace, RunMode]:
     """
     Get the arguments from the command line, or argv, and validate them.
 
@@ -508,7 +510,7 @@ def get_args() -> tuple[argparse.Namespace, RunMode]:
         the RunMode derived from it.
     """
     parser = _make_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.logfile:
         parser.error("The log destination must not be empty")
     if args.rated_power is None:
