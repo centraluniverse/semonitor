@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 
+import se.clock
 import se.commands
 import se.data
 import se.env
@@ -472,6 +473,59 @@ def next_nadir_epoch(nadir, now=None):
     return target if target > now else at(today.tm_mday + 1)
 
 
+def open_files(args, mode):
+    """
+    Open the data source and the output files.
+
+    With --strict, the frames it discards go to the .rej file of -r.
+
+    Returns:
+        The Files that semonitor reads from and writes to.
+    """
+    logger.info("opening %s", args.datasource)
+    if mode.serial_device:
+        data_file = se.files.open_serial(args.datasource, args.baudrate)
+    else:
+        data_file = se.files.open_in_file(args.datasource)
+
+    out_mode = "ab" if args.append else "wb"
+    rec_file = se.files.open_out_file(args.record, out_mode)
+    rej_file = None
+    if args.strict:
+        rej_file = se.files.open_out_file(
+            se.files.reject_name(args.record), out_mode
+        )
+    out_file = (
+        sys.stdout.buffer
+        if args.outfile == "stdout"
+        else se.files.open_out_file(args.outfile, out_mode)
+    )
+    return Files(data_file, out_file, rec_file, rej_file)
+
+
+def run_following(args, mode, state, files, nadir_epoch):
+    """
+    Read in a thread, and run as RS485 master if asked to, until terminated.
+
+    Used for every serial device, RS232 or RS485, and for a followed file. The
+    master thread runs only with the master option. Exits at the nadir, at the
+    end-of-day event, or when the input is lost.
+    """
+    # start a separate thread for reading
+    read_thread = threading.Thread(
+        name=READ_THREAD_NAME,
+        target=read_input,
+        args=(args, mode, state, files),
+    )
+    read_thread.daemon = True
+    read_thread.start()
+    logger.info("starting %s", READ_THREAD_NAME)
+    if args.master:  # send RS485 master commands
+        start_master(args=(state, files.data, files.rec, args.slaves))
+    # wait for termination
+    block(state, nadir_epoch, read_thread)
+
+
 def main():
     # create the state variables with timestamps
     state = {}
@@ -487,6 +541,13 @@ def main():
     # the limits of the values, built once for the rated power
     args.limits = se.data.build_limits(args.rated_power)
 
+    # do not read, and so not write, data with a time that is not valid yet
+    if mode.serial_device:
+        try:
+            se.clock.wait_for_valid_time()
+        except se.clock.ClockError as ex:
+            terminate(1, str(ex))
+
     # calculate the nadir once, only when enabled
     nadir_epoch = None
     if args.nadir == se.env.NADIR_EVENT:
@@ -499,31 +560,7 @@ def main():
             time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(nadir_epoch)),
         )
 
-    # open the specified data source
-    logger.info("opening %s", args.datasource)
-    if mode.serial_device:
-        data_file = se.files.open_serial(args.datasource, args.baudrate)
-    else:
-        data_file = se.files.open_in_file(args.datasource)
-
-    # open the output files
-    rec_file = se.files.open_out_file(
-        args.record, "ab" if args.append else "wb"
-    )
-    # with --strict, the frames it discards go to the .rej file of -r
-    rej_file = None
-    if args.strict:
-        rej_file = se.files.open_out_file(
-            se.files.reject_name(args.record), "ab" if args.append else "wb"
-        )
-    if args.outfile == "stdout":
-        out_file = sys.stdout.buffer
-    else:
-        out_file = se.files.open_out_file(
-            args.outfile, "ab" if args.append else "wb"
-        )
-
-    files = Files(data_file, out_file, rec_file, rej_file)
+    files = open_files(args, mode)
 
     # figure out what to do based on the mode of operation
     if args.commands:  # commands were specified
@@ -531,26 +568,14 @@ def main():
         do_commands(args, mode, state, files)
     elif mode.following:  # a serial device or a followed file
         # read in a thread, until the nadir or the input is lost
-        # start a separate thread for reading
-        read_thread = threading.Thread(
-            name=READ_THREAD_NAME,
-            target=read_input,
-            args=(args, mode, state, files),
-        )
-        read_thread.daemon = True
-        read_thread.start()
-        logger.info("starting %s", READ_THREAD_NAME)
-        if args.master:  # send RS485 master commands
-            start_master(args=(state, data_file, rec_file, args.slaves))
-        # wait for termination
-        block(state, nadir_epoch, read_thread)
+        run_following(args, mode, state, files, nadir_epoch)
     else:  # a file or stdin
         # read until eof then terminate
         read_to_end(args, mode, state, files)
 
     # cleanup
-    se.files.close_data(data_file)
-    se.files.close_out_files(rec_file, out_file, rej_file)
+    se.files.close_data(files.data)
+    se.files.close_out_files(files.rec, files.out, files.rej)
     log_summary()
 
 
