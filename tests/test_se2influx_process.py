@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-UTILITIES = Path(__file__).resolve().parent.parent / "utilities"
-SCRIPT = UTILITIES / "se2influx.py"
-WRAPPER = Path(__file__).resolve().parent.parent / "scripts" / "se2influx.sh"
+CLI = Path(__file__).resolve().parent.parent / "src" / "se"
+SCRIPT = CLI / "se2influx.py"
+WRAPPER = Path(__file__).resolve().parent.parent / "examples" / "se2influx.sh"
 
 
 class FakeInfluxClient:

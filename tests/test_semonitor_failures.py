@@ -29,7 +29,7 @@ def run(workdir, *args, listed_port=None):
     return subprocess.run(
         command,
         cwd=workdir,
-        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -76,7 +76,7 @@ def test_a_reader_that_closes_the_output_is_a_failure(golden):
     os.close(read_fd)  # the reader is gone before semonitor writes to it
     process = subprocess.Popen(
         [sys.executable, str(SEMONITOR), golden("rec", SAMPLE)],
-        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
         stdin=subprocess.DEVNULL,
         stdout=write_fd,
         stderr=subprocess.PIPE,

@@ -27,8 +27,8 @@ fi
 
 if [ -n "${MUTATION_BASE:-}" ]; then
 	_changed="$(git diff --name-only --diff-filter='d' "${MUTATION_BASE}...HEAD" -- \
-	            'conversion/*.py' 'se/*.py' 'utilities/*.py' 'semonitor.py' | \
-	            sed -e 's|\.py$||' -e 's|/|.|g' -e 's|$|.*|' | \
+	            'src/se/*.py' | \
+	            sed -e 's|^src/||' -e 's|\.py$||' -e 's|/|.|g' -e 's|$|.*|' | \
 	            grep -v '__init__')" || true
 	while IFS= read -r _pattern; do
 		if [ -n "${_pattern}" ]; then

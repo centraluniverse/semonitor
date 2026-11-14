@@ -117,6 +117,7 @@ words:
   - seseq
   - solardata
   - solaredge
+  - winsyslog
   # variable names, mostly of the utilities
   - acked
   - addrs
