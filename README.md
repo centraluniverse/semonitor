@@ -294,7 +294,7 @@ NOTE: This program expects the data to be in SolarEdge format. A pcap file
 contains additional data that `semonitor.py` can't interpret. If you wish to
 read data from a pcap file, you should filter out the SolarEdge data using a
 utility such as tshark:
-`tshark -r infile.pcap -T fields -e data | xxd -r -p | ./semonitor.py -`
+`tshark -r infile.pcap -T fields -e data | xxd -r -p | ./se.sh semonitor -`
 
 The `-n` option makes `semonitor` exit with status 0 once a day, so the
 output file can be closed and a new one started for the next day. Give a local
