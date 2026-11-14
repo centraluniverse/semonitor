@@ -33,7 +33,8 @@ import time
 from typing import Any
 
 import paho.mqtt.client as mqtt
-from common import open_input
+
+from se.metrics import open_input
 
 
 def update_state(state_dict: dict[str, Any], in_dict: dict[str, Any]) -> None:

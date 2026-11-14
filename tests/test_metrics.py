@@ -1,26 +1,17 @@
-import importlib.util
 import json
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+
+from se import metrics
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-COMMON = Path(__file__).resolve().parent.parent / "conversion" / "common.py"
-
-
 @pytest.fixture(scope="module")
 def unwrap() -> Callable[..., Any]:
-    spec = importlib.util.spec_from_file_location("conversion_common", COMMON)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    unwrap: Callable[..., Any] = module.unwrap_metrics_dict
-    return unwrap
+    return metrics.unwrap_metrics_dict
 
 
 def device(**extra: Any) -> dict[str, Any]:

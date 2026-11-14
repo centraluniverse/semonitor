@@ -15,9 +15,7 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 
-SCRIPT = (
-    Path(__file__).resolve().parent.parent / "conversion" / "seWindowsSyslog.py"
-)
+SCRIPT = Path(__file__).resolve().parent.parent / "src" / "se" / "winsyslog.py"
 
 
 # The hook that logging calls to open the file of the handler.
@@ -28,7 +26,11 @@ def open_stream(handler: Any) -> Any:
 # Load the module, with its logging set up thrown away afterwards. The module
 # sends its messages with a SysLogHandler, which, by default, wants a unix
 # socket at /dev/log, which is not there in a test.
-@pytest.fixture(autouse=True)
+# the /dev/log socket is replaced by a recorder
+pytestmark = pytest.mark.usefixtures("module")
+
+
+@pytest.fixture
 def module(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     sockets = []
 
@@ -58,7 +60,7 @@ def module(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     handlers = logger.handlers[:]
     level = logger.level
     spec = importlib.util.spec_from_file_location(
-        "seWindowsSyslog_under_test", SCRIPT
+        "winsyslog_under_test", SCRIPT
     )
     assert spec is not None
     assert spec.loader is not None

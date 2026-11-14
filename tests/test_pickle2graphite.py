@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
-CONVERSION = Path(__file__).resolve().parent.parent / "conversion"
-SCRIPT = CONVERSION / "pickle2graphite.py"
+CLI = Path(__file__).resolve().parent.parent / "src" / "se"
+SCRIPT = CLI / "pickle2graphite.py"
 
 
 class FakeSocket:
@@ -66,8 +66,6 @@ def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Env]:
     monkeypatch.setitem(sys.modules, "syslog", fake_syslog)
     monkeypatch.setattr(socket, "socket", FakeSocket)
     monkeypatch.setattr(time, "sleep", state.sleeps.append)
-    monkeypatch.syspath_prepend(str(CONVERSION))
-    monkeypatch.delitem(sys.modules, "common", raising=False)
     # The script sets a process wide default timeout.
     previous = socket.getdefaulttimeout()
     yield state

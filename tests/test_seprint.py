@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent.parent / "utilities" / "seprint.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "src" / "se" / "seprint.py"
 
 
 def run_seprint(
