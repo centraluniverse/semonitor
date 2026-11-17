@@ -71,13 +71,19 @@ words:
   - applymarker
   - codespell
   - containerfile
+  - datetimez
+  - errmsg
   - exitfirst
   - htmlcov
   - junitxml
   - mutmut
   - numprocesses
+  - perflint
   - pygrep
+  - pyupgrade
+  - refurb
   - testpaths
+  - tryceratops
   - worksteal
   # python modules and functions
   - caplog

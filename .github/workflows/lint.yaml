@@ -23,8 +23,9 @@ jobs:
       - name: Run pre-commit
         run: ./pre-commit.sh --all-files --show-diff-on-failure --color=always
 
+  # Pinned, unlike the hooks: tells a ruff release from a real error.
   ruff:
-    name: ruff format
+    name: ruff
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -33,4 +34,11 @@ jobs:
       - name: Ruff format
         uses: astral-sh/ruff-action@v3
         with:
+          version: "0.17.6"
           args: format --check --diff
+
+      - name: Ruff check
+        uses: astral-sh/ruff-action@v3
+        with:
+          version: "0.17.6"
+          args: check --output-format=github
