@@ -372,13 +372,7 @@ class ParseDevice(dict):
         return devItemNames
 
     @property
-<<<<<<< HEAD
     def defnLen(self):
-        return sum([
-            itemLen for itemLen, fmt, name, outFmt, out, comment in self.field_defs
-        ])
-=======
-    def field_defs_len(self):
         """The total number of bytes described by field_defs."""
         return sum(
             [
@@ -386,7 +380,6 @@ class ParseDevice(dict):
                 for itemLen, fmt, name, outFmt, out, comment in self.field_defs
             ]
         )
->>>>>>> 71eb3b47 (boyscout: Clean up our codebase's code format)
 
     @classmethod
     def itemDefs(cls):
