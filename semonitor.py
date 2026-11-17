@@ -2,18 +2,19 @@
 
 # SolarEdge inverter performance monitoring using the SolarEdge protocol
 
-import time
-import threading
-import sys
 import struct
-import se.env
-import se.logutils
-import se.files
-import se.msg
-import se.data
-import se.commands
+import sys
+import threading
+import time
 from builtins import bytes
 from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn
+
+import se.commands
+import se.data
+import se.env
+import se.files
+import se.logutils
+import se.msg
 
 if TYPE_CHECKING:
     import argparse

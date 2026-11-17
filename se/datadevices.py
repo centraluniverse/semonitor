@@ -28,10 +28,10 @@ the deciphering of new seType devices. It is an alternative, of sorts, to examin
 using a hex editor.
 """
 
-import struct
-import time
 import binascii
 import logging
+import struct
+import time
 from typing import TYPE_CHECKING, Any, Self, cast
 
 if TYPE_CHECKING:
