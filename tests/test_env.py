@@ -866,7 +866,7 @@ HELP_FRAGMENTS = [
     "Parse Solaredge data to extract inverter and optimizer telemetry",
     "datasource input filename or serial port (default: stdin)",
     "-h, --help show this help message and exit",
-    "-a append to output file if the file exists (default: False)",
+    "-a append to existing output files (default: False)",
     "-b BAUDRATE baud rate for serial data source (default: 115200)",
     "-c COMMANDS send the specified command functions (default: [])",
     "-d LOGFILE Where to write log messages: either a file name or one of "

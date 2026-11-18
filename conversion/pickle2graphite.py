@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """
-Send SolarEdge performance metrics to Graphite via the Graphite/carbon pickle listener port.
+Send SolarEdge performance metrics to Graphite via the Graphite/carbon
+pickle listener port.
 
-Graphite will accept batches of metrics (in a pickled nested list of tuples format) over a pickle listener port (usually
-2004) as well as individual metric values, one at a time, over the (usually) 2003 port.
+Graphite will accept batches of metrics (in a pickled nested list of tuples
+format) over a pickle listener port (usually 2004) as well as individual
+metric values, one at a time, over the (usually) 2003 port.
 
-The `Pickle2Graphite` class converts a nested dictionary (such as produced by `json.loads` on some SolarEdge traffic
-that has been processed by semonitor) into the nested list of tuples structure expected by carbon. The `send` method
+The `Pickle2Graphite` class converts a nested dictionary (such as produced by
+`json.loads` on some SolarEdge traffic that has been processed by semonitor)
+into the nested list of tuples structure expected by carbon. The `send` method
 pickles it, adds the requisite header, and sends it to Graphite.
 
-You may need to adjust the delay parameter, depending upon the capacity and busyness of the Graphite server. I have
-found 0.2 works fine **for me** in production mode, when I am "following" some existing metrics in real time, as the
-SolarEdge inverter emits them, but I needed to increase it to as much as 5.0 the first time I sent a new batch of metrics
-to Graphite, otherwise the carbon listener seemed to be swamped and didn't have time to create all the new metrics.
-To be completely precise, I had problems when I sent an existing batch of metrics to a new "test" base, which meant
-Graphite / carbon had to create a whole lot of new whisper files all at once.
+You may need to adjust the delay parameter, depending upon the capacity and
+busyness of the Graphite server. I have found 0.2 works fine **for me** in
+production mode, when I am "following" some existing metrics in real time, as
+the SolarEdge inverter emits them, but I needed to increase it to as much as
+5.0 the first time I sent a new batch of metrics to Graphite, otherwise the
+carbon listener seemed to be swamped and didn't have time to create all the
+new metrics. To be completely precise, I had problems when I sent an existing
+batch of metrics to a new "test" base, which meant Graphite / carbon had to
+create a whole lot of new whisper files all at once.
 """
 
 import getopt
@@ -31,23 +37,26 @@ from common import open_input, unwrap_metricsDict
 try:
     import syslog
 except ImportError:
-    # Allow for the fact that syslog is not (to my knowledge) available on Windows
+    # Allow for the fact that syslog is not (to my knowledge) available on
+    # Windows
     import seWindowsSyslog as syslog
 
 
-# log a message to syslog
 def log(*args):
+    """Log a message, made of the space separated arguments, to syslog."""
     message = args[0] + " "
     for arg in args[1:]:
         message += arg.__str__() + " "
-    # TODO: Make this align better with the multiple logging options available elsewhere in semonitor
+    # TODO: Make this align better with the multiple logging options available
+    # elsewhere in semonitor
     syslog.syslog(message)
 
 
 # parameter defaults
 base = ""
 hostName = "localhost"
-# Port must be the port which Graphite (carbon) has configured to be the pickle listener port.
+# Port must be the port which Graphite (carbon) has configured to be the
+# pickle listener port.
 # The usual Graphite installation default is 2004.
 port = 2004
 devices = ["inverters", "optimizers"]
@@ -69,6 +78,19 @@ for opt in opts:
 
 
 def getJsonStr(inFile, following):
+    """
+    Read the next line of JSON from the input.
+
+    If following is True, wait (sleeping for delay seconds between tries) until
+    a line arrives.
+
+    Args:
+        inFile: The open input file to read from.
+        following: Whether to keep waiting for new data at end of file.
+
+    Returns:
+        The line read, or an empty string at end of file when not following.
+    """
     jsonStr = inFile.readline()
     if jsonStr == "" and following:
         while jsonStr == "":
@@ -80,11 +102,22 @@ def getJsonStr(inFile, following):
 
 class Pickle2Graphite(list):
     """
-    Convert a (json) nested dictionary of dictionaries of metrics into the list of tuples format expected by the
-    Graphite (carbon) pickle interface and send them off to carbon's pickle listener port.
+    Convert a nested dictionary of metrics into the list of tuples Graphite
+    needs.
+
+    The list of tuples is in the format expected by the Graphite (carbon) pickle
+    interface, ready to be sent to carbon's pickle listener port.
     """
 
     def __init__(self, metricsDict, base):
+        """
+        Build the list of (name, (timestamp, value)) tuples from metricsDict.
+
+        Args:
+            metricsDict: A nested dictionary of devices and their attributes, as
+                produced by json.loads.
+            base: A prefix to put in front of every metric name.
+        """
         for baseName, devAttrs in unwrap_metricsDict(metricsDict):
             # convert date and time to Unix time
             try:
@@ -95,8 +128,10 @@ class Pickle2Graphite(list):
                     "Date or Time is missing or incorrectly formatted for this set of metrics"
                 )
                 (year, month, day, hour, minute, second) = (1970, 1, 1, 0, 1, 1)
-            # Set the dst parameter in mktime to -1, so that the system determines whether dst is in effect!
-            # Without this, when dst is in effect, the timeStamp is 3600 seconds into the future!
+            # Set the dst parameter in mktime to -1, so that the system
+            # determines whether dst is in effect!
+            # Without this, when dst is in effect, the timeStamp is 3600
+            # seconds into the future!
             timeStamp = time.mktime(
                 (
                     int(year),
@@ -114,14 +149,16 @@ class Pickle2Graphite(list):
             for devAttr in devAttrs:
                 if devAttr not in {"Date", "Time", "Undeciphered_data"}:
                     try:
-                        # Weed out attributes with non numeric values (Graphite does this too, but why clog the network?)
+                        # Weed out attributes with non numeric values (Graphite
+                        # does this too, but why clog the network?)
                         test = float(devAttrs[devAttr])
                         if math.isnan(test):
                             # It's a NaN!
                             pass
                         else:
                             fullName = f"{base}{baseName}.{devAttr}"
-                            # A nested tuple as per the expectations of the pickle Graphite interface
+                            # A nested tuple as per the expectations of the
+                            # pickle Graphite interface
                             self.append(
                                 (fullName, (timeStamp, str(devAttrs[devAttr])))
                             )
@@ -130,7 +167,16 @@ class Pickle2Graphite(list):
                         pass
 
     def send(self, graphiteSocket):
-        # Remove the non list attributes from self, to keep graphite (actually the carbon listener) happy.
+        """
+        Pickle the metrics and send them to the Graphite socket.
+
+        Only the list items are pickled, so that the non list attributes of self
+        do not upset carbon.
+        A short delay follows each send so that carbon is not swamped.
+
+        Args:
+            graphiteSocket: A connected socket to the carbon pickle listener.
+        """
         payload = pickle.dumps(list(self))
         header = struct.pack("!L", len(payload))
         # print len(payload)
@@ -140,10 +186,12 @@ class Pickle2Graphite(list):
 
 if __name__ == "__main__":
     # Timeout if no connection after 10 seconds,
-    #   in which case check that Graphite is running, and the hostName and port are correct.
+    #   in which case check that Graphite is running, and the hostName and port
+    #   are correct.
     socket.setdefaulttimeout(10.0)
     graphiteSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    # NB `port` must be the carbon pickle port, usually 2004 is configured by default.
+    # NB `port` must be the carbon pickle port, usually 2004 is configured by
+    # default.
     graphiteSocket.connect((hostName, port))
     with inFile:
         jsonStr = getJsonStr(inFile, following)
