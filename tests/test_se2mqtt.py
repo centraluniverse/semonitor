@@ -32,6 +32,12 @@ class Input:
     def __init__(self, lines):
         self.lines = list(lines)
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
     def readline(self):
         if not self.lines:
             raise InputExhausted
