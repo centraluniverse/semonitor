@@ -339,7 +339,7 @@ def devDataDict(
     try:
         devDict["Date"] = formatDateStamp(itemValues[0])
         devDict["Time"] = formatTimeStamp(itemValues[0])
-    except Exception as ex:
+    except (OverflowError, OSError, TypeError, ValueError) as ex:
         logger.info("Invalid timestamp: %s %s", itemValues[0], ex)
         devDict["Date"] = "invalid"
         devDict["Time"] = "invalid"
@@ -382,7 +382,7 @@ def formatDateTime(timeStamp: int) -> str:
         return time.asctime(time.localtime(timeStamp))
     except ValueError:
         return "".join(x.encode("hex") for x in struct.pack("<L", timeStamp))  # type: ignore[attr-defined]  # idem
-    except Exception as ex:
+    except (OverflowError, OSError, TypeError) as ex:
         logger.info("Invalid timestamp: %s %s", timeStamp, ex)
         return "invalid"
 

@@ -177,7 +177,7 @@ class ParseDevice(dict[str, Any]):
     def formatDateStamp(timeStamp: float) -> str:
         try:
             return time.strftime("%Y-%m-%d", time.localtime(timeStamp))
-        except Exception as ex:
+        except (OverflowError, OSError, TypeError, ValueError) as ex:
             logger.info("Invalid timestamp: %s %s", timeStamp, ex)
             return "invalid"
 
@@ -186,7 +186,7 @@ class ParseDevice(dict[str, Any]):
     def formatTimeStamp(timeStamp: float) -> str:
         try:
             return time.strftime("%H:%M:%S", time.localtime(timeStamp))
-        except Exception as ex:
+        except (OverflowError, OSError, TypeError, ValueError) as ex:
             logger.info("Invalid timestamp: %s %s", timeStamp, ex)
             return "invalid"
 
