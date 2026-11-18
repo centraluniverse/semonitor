@@ -60,7 +60,8 @@ def validated_commands(command_str):
     commands = []
     for c in command_str.split("/"):
         if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
-            raise argparse.ArgumentTypeError(f"Invalid command: {c}")
+            msg = f"Invalid command: {c}"
+            raise argparse.ArgumentTypeError(msg)
         commands.append(c.split(","))
     return commands
 
@@ -81,7 +82,8 @@ def validated_slaves(slave_str):
     slaves = []
     for s in slave_str.split(","):
         if not re.match(r"^[0-9a-fA-F]+$", s):
-            raise argparse.ArgumentTypeError(f"Invalid slave ID: {s}")
+            msg = f"Invalid slave ID: {s}"
+            raise argparse.ArgumentTypeError(msg)
         slaves.append(s)
     return slaves
 
@@ -106,9 +108,8 @@ def validated_watts(watts_str, max_watts, what):
     except ValueError:
         watts = math.nan
     if not (math.isfinite(watts) and 0 < watts <= max_watts):
-        raise argparse.ArgumentTypeError(
-            f"Invalid {what}: {watts_str} (watts, 0 < W <= {max_watts})"
-        )
+        msg = f"Invalid {what}: {watts_str} (watts, 0 < W <= {max_watts})"
+        raise argparse.ArgumentTypeError(msg)
     return watts
 
 
@@ -131,9 +132,8 @@ def validated_rated_power(rated_str):
         inv_id, sep, power_str = part.rpartition("=")
         if sep:
             if not re.match(r"^[0-9a-fA-F]+$", inv_id):
-                raise argparse.ArgumentTypeError(
-                    f"Invalid inverter ID: {inv_id}"
-                )
+                msg = f"Invalid inverter ID: {inv_id}"
+                raise argparse.ArgumentTypeError(msg)
             # the form the decoded frames carry, see parseId
             inv_id = se.data.parseId(int(inv_id, 16))
         else:
@@ -148,11 +148,12 @@ def validated_rated_power(rated_str):
                 opt_str, MAX_RATED_POWER_OPTIMIZER, "rated optimizer power"
             )
         if inv_id in rated:
-            if inv_id is None:
-                raise argparse.ArgumentTypeError(
-                    "only one bare rated power is allowed"
-                )
-            raise argparse.ArgumentTypeError(f"duplicate inverter ID: {inv_id}")
+            msg = (
+                f"duplicate inverter ID: {inv_id}"
+                if inv_id is not None
+                else "only one bare rated power is allowed"
+            )
+            raise argparse.ArgumentTypeError(msg)
         rated[inv_id] = (watts, opt_watts)
     return rated
 
