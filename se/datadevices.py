@@ -258,9 +258,8 @@ class ParseDevice(dict):
         )
 
         if self.defnLen > devLen:
-            raise ValueError(
-                f"You have defined more bytes, {self.defnLen}, than the message contains, {devLen}"
-            )
+            msg = f"You have defined more bytes, {self.defnLen}, than the message contains, {devLen}"
+            raise ValueError(msg)
         if self.defnLen < devLen:
             # By default, convert any remaining undefined bytes to their representation as a hexadecimal string.
             self.defn.append(
