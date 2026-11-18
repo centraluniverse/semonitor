@@ -13,7 +13,7 @@ from common import unwrap_metricsDict
 
 if __name__ == "__main__":
 
-    def deprecated(s: str) -> NoReturn:
+    def deprecated(_s: str) -> NoReturn:
         raise argparse.ArgumentTypeError("Deprecated option.")
 
     parser = argparse.ArgumentParser(
