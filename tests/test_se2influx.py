@@ -130,8 +130,7 @@ def make(se: types.ModuleType) -> Callable[..., Any]:
         return se.Se2Influx(
             se.InfluxParams(**values),
             queue_size,
-            log_path,
-            max_log_size,
+            se.LogParams(log_path, max_log_size),
             local_tz,
             stat_timer_secs,
         )
