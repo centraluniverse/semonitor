@@ -76,7 +76,7 @@ def send_metrics(graphite_socket, base, base_name, dev_attrs, delay):
                 continue
             full_name = f"{base}{base_name}.{dev_attr}"
             metric = f"{full_name} {dev_attrs[dev_attr]!s} {time_stamp}\n"
-            graphite_socket.send(metric)
+            graphite_socket.send(metric.encode())
             time.sleep(delay)
 
 
