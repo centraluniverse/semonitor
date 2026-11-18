@@ -14,7 +14,8 @@ from common import unwrap_metricsDict
 if __name__ == "__main__":
 
     def deprecated(_s: str) -> NoReturn:
-        raise argparse.ArgumentTypeError("Deprecated option.")
+        msg = "Deprecated option."
+        raise argparse.ArgumentTypeError(msg)
 
     parser = argparse.ArgumentParser(
         description="Read a file containing JSON performance data and output a separate comma-delimited file for each device type (e.g. inverter, optimizer, battery) encountered that is suitable for input to a spreadsheet.",
