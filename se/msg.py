@@ -7,7 +7,6 @@ with SolarEdge inverters, including their CRC-16 checksums.
 
 import struct
 import time
-from builtins import bytes
 from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
 
 import se.logutils

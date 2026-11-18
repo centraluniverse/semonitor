@@ -13,7 +13,6 @@ import struct
 import sys
 import threading
 import time
-from builtins import bytes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn
 
