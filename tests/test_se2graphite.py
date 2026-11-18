@@ -151,7 +151,6 @@ def test_unknown_options_are_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
 # --- metrics -----------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_every_numeric_attribute_becomes_a_metric(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -165,7 +164,6 @@ def test_every_numeric_attribute_becomes_a_metric(
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_each_metric_is_one_newline_terminated_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -178,7 +176,6 @@ def test_each_metric_is_one_newline_terminated_message(
     assert connection.sent[0].count(b"\n") == 1
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_the_base_is_prepended_with_a_dot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -219,7 +216,6 @@ def test_attributes_that_are_not_numbers_are_not_sent(
     assert connection.sent == []
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_date_and_time_are_not_sent_as_metrics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -230,7 +226,6 @@ def test_date_and_time_are_not_sent_as_metrics(
     assert [name for name, *_ in metrics(connection)] == ["inverters.I1.Pac"]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_numeric_strings_are_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     connection = run_se2graphite(
         monkeypatch, stdin=line(inverters={"I1": device(Pac="12.5")})
@@ -239,7 +234,6 @@ def test_numeric_strings_are_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     assert names_and_values(connection) == [("inverters.I1.Pac", "12.5")]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_every_line_and_device_is_sent_in_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -257,7 +251,6 @@ def test_every_line_and_device_is_sent_in_order(
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_it_sleeps_between_metrics_instead_of_flooding_graphite(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -272,7 +265,6 @@ def test_it_sleeps_between_metrics_instead_of_flooding_graphite(
 # --- timestamps --------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 @pytest.mark.parametrize(
     ("date", "time_", "epoch"),
     [
@@ -292,7 +284,6 @@ def test_date_and_time_are_the_timestamp_in_local_time(
     assert metrics(connection)[0][2] == epoch
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_the_timestamp_follows_the_local_timezone_including_dst(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -321,7 +312,6 @@ def test_the_timestamp_follows_the_local_timezone_including_dst(
     assert winter_epoch == 1451646000
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #15")
 def test_a_missing_time_is_logged_and_replaced_by_the_epoch(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
