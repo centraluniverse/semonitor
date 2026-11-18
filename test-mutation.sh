@@ -23,7 +23,7 @@ if ! "${VENV}/bin/python" --version > '/dev/null' 2>&1; then
 	python3 -m venv --clear "${VENV}"
 fi
 "${VENV}/bin/python" -m pip install --quiet --upgrade pip
-"${VENV}/bin/python" -m pip install --quiet --upgrade --group 'mutation'
+"${VENV}/bin/python" -m pip install --quiet --upgrade '.[all]' --group 'mutation'
 
 # mutmut never prunes files that were removed since the last run, so stale tests
 # from another commit break collection. MUTATION_KEEP=true resumes instead.
