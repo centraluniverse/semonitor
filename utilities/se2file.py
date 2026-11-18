@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Write the output of semonitor.py, unprocessed, to JSON files."""
 
 import argparse
 import contextlib
@@ -9,10 +10,17 @@ from pathlib import Path
 from typing import TextIO
 
 
-# open the file to read from, which stays open until files is closed
 def _open_input(
     args: argparse.Namespace, files: contextlib.ExitStack
 ) -> TextIO:
+    """
+    Open the file to read from, which stays open until files is closed.
+
+    Exits with status 1 if the file cannot be opened.
+
+    Returns:
+        sys.stdin when the input is "stdin", else the open file.
+    """
     if args.infile == "stdin":
         return sys.stdin
     try:
@@ -22,8 +30,20 @@ def _open_input(
         sys.exit(1)
 
 
-# the name of the file to write to, in a directory per day if asked for
 def _output_path(args: argparse.Namespace, curtime: dt.datetime) -> str:
+    """
+    Return the path of the JSON file to write the message at curtime to.
+
+    The file is named after the day, or the hour, of curtime. A directory per
+    day is created under basedir when make_daily_dir is set.
+
+    Args:
+        args: The parsed command line arguments.
+        curtime: The time the message was received.
+
+    Returns:
+        The path of the JSON file.
+    """
     curday = curtime.strftime("%Y-%m-%d")
     curhour = curtime.strftime("%Y-%m-%d-%H")
     curstore = curday if args.store_daily else curhour
@@ -34,10 +54,14 @@ def _output_path(args: argparse.Namespace, curtime: dt.datetime) -> str:
 
 
 def main() -> None:
+    """Copy semonitor output lines into JSON files named by day and hour."""
     # parse the command line arguments
     args = getargs()
 
-    blank_max = 10  # Since we want to work on files and stdin. We will count the number of lines that are blank. If we process 10 blank lines and we are not doing stdin, we will assume that the file is done
+    # Since we want to work on files and stdin. We will count the number of
+    # lines that are blank. If we process 10 blank lines and we are not doing
+    # stdin, we will assume that the file is done
+    blank_max = 10
     debug = args.debug
     openfilesecs = int(args.openfilesecs)
     # We always set looper = False for files, even if the args set it to true.
@@ -99,10 +123,16 @@ def main() -> None:
 
 
 def getargs() -> argparse.Namespace:
+    """
+    Parse the command line arguments.
+
+    Returns:
+        The parsed command line arguments.
+    """
     parser = argparse.ArgumentParser(
         description=(
-            "Write the output of semonitor.py, unprocessed, to JSON files named after "
-            "the day and hour in which each message was received."
+            "Write the output of semonitor.py, unprocessed, to JSON files "
+            "named after the day and hour in which each message was received."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -144,9 +174,10 @@ def getargs() -> argparse.Namespace:
         default=False,
         action="store_true",
         help=(
-            "Wait forever for data on stdin, e.g. for a live semonitor.py; only applies"
-            " when infile is stdin; without it, exit gracefully after 10 failed reads "
-            "from stdin, so that piping in a file with cat returns."
+            "Wait forever for data on stdin, e.g. for a live semonitor.py; "
+            "only applies when infile is stdin; without it, exit gracefully "
+            "after 10 failed reads from stdin, so that piping in a file with "
+            "cat returns."
         ),
     )
     parser.add_argument(
@@ -155,8 +186,8 @@ def getargs() -> argparse.Namespace:
         default=False,
         action="store_true",
         help=(
-            "Create a directory per day (YYYY-MM-DD) for the files; otherwise all files"
-            " go into the base directory (-b)."
+            "Create a directory per day (YYYY-MM-DD) for the files; "
+            "otherwise all files go into the base directory (-b)."
         ),
     )
     parser.add_argument(

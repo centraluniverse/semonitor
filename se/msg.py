@@ -1,4 +1,9 @@
-# SolarEdge message protocol
+"""
+SolarEdge message protocol.
+
+Reads, parses, formats, validates and sends the framed messages exchanged
+with SolarEdge inverters, including their CRC-16 checksums.
+"""
 
 import struct
 import time
@@ -40,13 +45,23 @@ class MsgSeq:
     data_out = 0
 
 
-# return the next message
 def readMsg(
     inFile: DataFile,
     recFile: BinaryIO | None,
     mode: RunMode,
     state: dict[str, Any],
 ) -> tuple[bytes, bool]:
+    """
+    Read the next message from the input file.
+
+    In active mode (not RS485) the magic number, header, data and checksum
+    are read in turn. In passive mode or RS485 bytes are read one at a time
+    until the next magic number is found.
+
+    Returns:
+        A tuple (msg, eof), where msg is the message without its magic number
+        and eof is True when the end of the input was reached.
+    """
     se.logutils.setState(state, "passiveMode", mode.passiveMode)
     se.logutils.setState(state, "serialType", mode.serialType)
     MsgSeq.data_in += 1
@@ -80,7 +95,6 @@ def readMsg(
     return (msg, eof)
 
 
-# return the specified number of bytes
 def readBytes(
     inFile: DataFile,
     recFile: BinaryIO | None,
@@ -88,7 +102,16 @@ def readBytes(
     mode: RunMode,
     state: dict[str, Any],
 ) -> bytes:
-    # read and write errors are raised, as they are not the end of the data
+    """
+    Read the specified number of bytes from the input file.
+
+    When following a growing file, waits for more data at the end of the
+    file. The bytes read are also written to the record file. Read and write
+    errors are raised, as they are not the end of the data.
+
+    Returns:
+        The bytes read, or b"" at end of file.
+    """
     se.logutils.setState(state, "readLength", length)
     inBuf = bytes(inFile.read(length))
     if not inBuf and mode.following:  # at eof wait for more data
@@ -103,8 +126,16 @@ def readBytes(
     return inBuf
 
 
-# parse a message
 def parseMsg(msg: bytes) -> tuple[int, int, int, int, bytes]:
+    """
+    Parse a message into its sequence, addresses, function and data.
+
+    Messages shorter than a header plus checksum are thrown out.
+
+    Returns:
+        A tuple (msgSeq, fromAddr, toAddr, function, data). All fields are
+        zero and data is empty if the message is rejected.
+    """
     if (
         len(msg) < msgHdrLen + checksumLen
     ):  # throw out messages that are too short
@@ -114,7 +145,6 @@ def parseMsg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     return (msgSeq, fromAddr, toAddr, function, data)
 
 
-# log why a message is rejected, and dump it
 def reject_msg(
     msg: bytes, reason: str, *args: object
 ) -> tuple[int, int, int, int, bytes]:
@@ -130,8 +160,16 @@ def reject_msg(
     return (0, 0, 0, 0, b"")
 
 
-# parse the header and validate the message
 def validateMsg(msg: bytes) -> tuple[int, int, int, int, bytes]:
+    """
+    Parse the header of a message and check its lengths and checksum.
+
+    Extra bytes after the message are logged and discarded.
+
+    Returns:
+        A tuple (msgSeq, fromAddr, toAddr, function, data), or the rejected
+        message tuple from reject_msg if the message is invalid.
+    """
     # message must be at least a header and checksum
     if len(msg) < msgHdrLen + checksumLen:
         return reject_msg(msg, "Message too short")
@@ -170,10 +208,15 @@ def validateMsg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     return (msgSeq, fromAddr, toAddr, function, data)
 
 
-# format a message
 def formatMsg(
     msgSeq: int, fromAddr: int, toAddr: int, function: int, data: bytes = b""
 ) -> bytearray:
+    """
+    Build a complete message, with its length fields and checksum.
+
+    Returns:
+        The message as a bytearray, without the magic number.
+    """
     checksum = calcCrc(
         bytearray(struct.pack(">HLLH", msgSeq, fromAddr, toAddr, function))
         + data
@@ -199,10 +242,10 @@ def formatMsg(
     return msg
 
 
-# send a message
 def sendMsg(
     dataFile: DataFile, msg: bytes | bytearray, recFile: BinaryIO | None
 ) -> None:
+    """Write a message, prefixed with the magic number, to the data file."""
     MsgSeq.data_out += 1
     logger.message("<--", MsgSeq.data_out, magic + msg, dataFile.name)
     dataFile.write(magic + msg)
@@ -210,8 +253,8 @@ def sendMsg(
     recordMsg(magic + msg, recFile)
 
 
-# write a message to the record file
 def recordMsg(msg: bytes | bytearray, recFile: BinaryIO | None) -> None:
+    """Write a message to the record file, if one is open."""
     if recFile:
         recFile.write(msg)
         recFile.flush()
@@ -262,14 +305,15 @@ crcTable = [
 
 
 def calcCrc(data: bytes | bytearray) -> int:
+    """Return the CRC-16 checksum of data, using the table above."""
     crc = 0x5A5A  # initial value
     for d in data:
         crc = crcTable[(crc ^ d) & 0xFF] ^ (crc >> 8)
     return crc
 
 
-# print a formatted message header
 def logMsgHdr(hdr: MsgHdr) -> None:
+    """Log each field of a message header at the data log level."""
     logger.data("dataLen:    %04x", hdr.data_len)
     logger.data("dataLenInv: %04x", hdr.data_len_inv)
     logger.data("sequence:   %04x", hdr.msg_seq)

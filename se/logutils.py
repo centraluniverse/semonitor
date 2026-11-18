@@ -1,4 +1,9 @@
-# SolarEdge logging and debugging
+"""
+SolarEdge logging and debugging.
+
+Adds the custom DATA and RAW log levels, a filter that collapses repeated
+records, and helpers to dump messages and state variables to the log.
+"""
 
 import logging
 import sys
@@ -16,18 +21,19 @@ logging.addLevelName(LOG_LEVEL_DATA, "DATA")
 logging.addLevelName(LOG_LEVEL_RAW, "RAW")
 
 
-# logger with methods for the additional levels, and for messages
 class SeLogger(logging.Logger):
+    """A logger with methods for the additional levels, and for messages."""
+
     def data(self, msg: object, *args: object, **kwargs: Any) -> None:
+        """Log a message at the DATA level."""
         if self.isEnabledFor(LOG_LEVEL_DATA):
             self._log(LOG_LEVEL_DATA, msg, args, **kwargs)
 
     def raw(self, msg: object, *args: object, **kwargs: Any) -> None:
+        """Log a message at the RAW level."""
         if self.isEnabledFor(LOG_LEVEL_RAW):
             self._log(LOG_LEVEL_RAW, msg, args, **kwargs)
 
-    # log an incoming or outgoing data message
-    # call internal _log() method to ensure caller information is properly reported
     def message(
         self,
         direction: str,
@@ -35,10 +41,10 @@ class SeLogger(logging.Logger):
         msg: bytes | bytearray,
         endPoint: str | None = "",
     ) -> None:
+        """Log an incoming or outgoing data message, and its raw data."""
+        # Call the internal _log() method to report the caller properly.
         if not self.isEnabledFor(logging.DEBUG):
             return
-        #        if direction == "-->":
-        #            self._log(logging.DEBUG, " ", ())
         self._log(
             logging.DEBUG,
             "%s %s message: %s length: %s",
@@ -49,12 +55,8 @@ class SeLogger(logging.Logger):
                 self._log(LOG_LEVEL_RAW, line, ())
 
 
-#        if direction == "<--":
-#            self._log(logging.DEBUG, " ", ())
-
-
-# hex dump data
 def format_data(data: bytes | bytearray) -> Iterator[str]:
+    """Yield a hex dump of data, with 16 bytes on each line."""
     line_width = 16
     for i in range(0, len(data), line_width):
         yield "data:       " + " ".join(
@@ -65,18 +67,31 @@ def format_data(data: bytes | bytearray) -> Iterator[str]:
 logging.setLoggerClass(SeLogger)
 
 
-# return the logger with the given name, which has the additional levels
 def get_logger(name: str) -> SeLogger:
+    """
+    Return the logger with the given name, which has the additional levels.
+
+    Args:
+        name: The name of the logger.
+
+    Returns:
+        The logger, a SeLogger.
+    """
     return cast("SeLogger", logging.getLogger(name))
 
 
-# set a state variable
 def setState(state: dict[str, Any], item: str, value: Any) -> None:
+    """Store value under item in state, with the current time."""
     state[item] = [time.time(), value]
 
 
-# dump out the state variables and stack traces of all threads
 def dumpState(state: dict[str, Any]) -> None:
+    """
+    Log the state variables, and the stack traces of all threads.
+
+    Args:
+        state: A dict of state variables, as set by setState.
+    """
     logger = logging.getLogger(__name__)
     logger.info("state:")
     for item in state:
