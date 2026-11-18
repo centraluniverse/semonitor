@@ -230,7 +230,7 @@ ACK = se.commands.PROT_RESP_ACK
 
 
 def replies(files):
-    """The function of each message written to the line."""
+    """Return the function of each message written to the line."""
     return [
         function_of(msg)
         for msg in bytes(files.line.written).split(MAGIC)

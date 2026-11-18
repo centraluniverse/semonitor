@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-
-# send SolarEdge performance metrics to Graphite
+"""Send SolarEdge performance metrics to Graphite."""
 
 import getopt
 import json
@@ -14,12 +13,13 @@ from common import open_input, unwrap_metricsDict
 try:
     import syslog
 except ImportError:
-    # Allow for the fact that syslog is not (to my knowledge) available on Windows
+    # Allow for the fact that syslog is not (to my knowledge) available on
+    # Windows
     import seWindowsSyslog as syslog
 
 
-# log a message to syslog
 def log(*args):
+    """Log a message, made of the space separated arguments, to syslog."""
     message = args[0] + " "
     for arg in args[1:]:
         message += arg.__str__() + " "
@@ -70,8 +70,9 @@ if __name__ == "__main__":
                         1,
                         1,
                     )
-                # Set the dst parameter in mktime to -1, so that the system determines whether dst is in effect!
-                # Without this, when dst is in effect, the timeStamp is 3600 seconds into the future!
+                # Set the dst parameter in mktime to -1, so that the system
+                # determines whether dst is in effect! Without this, when dst is
+                # in effect, the timeStamp is 3600 seconds into the future!
                 timeStamp = time.mktime(
                     (
                         int(year),
@@ -90,7 +91,9 @@ if __name__ == "__main__":
                 for devAttr in devAttrs:
                     if devAttr not in {"Date", "Time", "Undeciphered_data"}:
                         try:
-                            # Weed out attributes with non numeric values (Graphite does this too, but why clog the network?)
+                            # Weed out attributes with non numeric values
+                            # (Graphite does this too, but why clog the
+                            # network?)
                             test = float(devAttrs[devAttr])
                             if math.isnan(test):
                                 # It's a NaN!
