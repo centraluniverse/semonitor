@@ -4,7 +4,7 @@ import sys
 import time
 import types
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, Self
 
 import pytest
 
@@ -31,6 +31,12 @@ class InputExhausted(BaseException):
 class Input:
     def __init__(self, lines: list[str]) -> None:
         self.lines = list(lines)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> Literal[False]:
+        return False
 
     def readline(self) -> str:
         if not self.lines:
