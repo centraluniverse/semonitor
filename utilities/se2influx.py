@@ -5,8 +5,6 @@ import contextlib
 import gzip
 import json
 import logging
-import os
-import pathlib
 import queue
 import select
 import shutil
@@ -16,6 +14,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from math import isnan
+from pathlib import Path
 from typing import Any
 
 import influxdb
@@ -235,9 +234,7 @@ class Se2Influx:
         while True:
             with contextlib.ExitStack() as stack:
                 try:
-                    log_fh = stack.enter_context(
-                        pathlib.Path(self.log_path).open("a")
-                    )
+                    log_fh = stack.enter_context(Path(self.log_path).open("a"))
                 except Exception:
                     logger.exception("Error opening %s", self.log_path)
                     return
@@ -263,7 +260,7 @@ class Se2Influx:
                             log_fh.close()
                         return
 
-                    size = os.stat(self.log_path).st_size
+                    size = Path(self.log_path).stat().st_size
                     if self.max_log_size and size > self.max_log_size:
                         log_fh.close()
                         try:
@@ -285,12 +282,12 @@ class Se2Influx:
         gz_log = f"{log_root}-{ts}{sep}{log_ext}.gz"
 
         with (
-            pathlib.Path(self.log_path).open("rb") as f_in,
+            Path(self.log_path).open("rb") as f_in,
             gzip.open(gz_log, "wb") as f_out,
         ):
             shutil.copyfileobj(f_in, f_out)
 
-        with pathlib.Path(self.log_path).open("w"):
+        with Path(self.log_path).open("w"):
             pass
 
     def pop_utc_date(self, data: dict[str, Any]) -> str:

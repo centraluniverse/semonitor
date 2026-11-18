@@ -1,8 +1,8 @@
 # SolarEdge input data and file management
 
 import logging
-import pathlib
 import sys
+from pathlib import Path
 
 import serial
 
@@ -18,7 +18,7 @@ def openInFile(inFileName):
     if inFileName == "stdin":
         return sys.stdin.buffer
     # Explicitly specify mode rb to keep Windows happy!
-    return pathlib.Path(inFileName).open("rb")
+    return Path(inFileName).open("rb")
 
 
 # close the data source
@@ -30,7 +30,7 @@ def closeData(dataFile):
 # open the output file if it is specified
 def openOutFile(fileName, writeMode="wb"):
     if fileName:
-        return pathlib.Path(fileName).open(writeMode)
+        return Path(fileName).open(writeMode)
     return None
 
 
