@@ -21,9 +21,12 @@ magicLen = len(magic)
 msgHdrLen = 16
 checksumLen = 2
 
-# message debugging sequence numbers
-dataInSeq = 0
-dataOutSeq = 0
+
+class MsgSeq:
+    """Debugging sequence numbers of the messages read and written."""
+
+    data_in = 0
+    data_out = 0
 
 
 # return the next message
@@ -35,8 +38,7 @@ def readMsg(
 ) -> tuple[bytes, bool]:
     se.logutils.setState(state, "passiveMode", mode.passiveMode)
     se.logutils.setState(state, "serialType", mode.serialType)
-    global dataInSeq
-    dataInSeq += 1
+    MsgSeq.data_in += 1
     msg = b""
     eof = False
     if not mode.passiveMode and (mode.serialType != "4"):
@@ -63,7 +65,7 @@ def readMsg(
                 msg += nextByte
         msg = msg[:-magicLen]  # strip the magic number from the end
     if len(msg) > 0:  # don't log zero length messages
-        logger.message("-->", dataInSeq, magic + msg, inFile.name)
+        logger.message("-->", MsgSeq.data_in, magic + msg, inFile.name)
     return (msg, eof)
 
 
@@ -181,9 +183,8 @@ def formatMsg(
 def sendMsg(
     dataFile: DataFile, msg: bytes | bytearray, recFile: BinaryIO | None
 ) -> None:
-    global dataOutSeq
-    dataOutSeq += 1
-    logger.message("<--", dataOutSeq, magic + msg, dataFile.name)
+    MsgSeq.data_out += 1
+    logger.message("<--", MsgSeq.data_out, magic + msg, dataFile.name)
     dataFile.write(magic + msg)
     dataFile.flush()
     recordMsg(magic + msg, recFile)
