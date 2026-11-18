@@ -34,13 +34,11 @@ class TimedRotatingFileHandlerUmasked(
     http://stackoverflow.com/questions/1407474/does-python-logging-handlers-rotatingfilehandler-allow-creation-of-a-group-writa
     """
 
-    def _open(self) -> TextIOWrapper:  # type: ignore[return]  # nothing on an error
+    def _open(self) -> TextIOWrapper:
         prevUmask = os.umask(0o002)
         try:
-            rtv = super()._open()
-            os.umask(prevUmask)
-            return rtv
-        except:
+            return super()._open()
+        finally:
             os.umask(prevUmask)
 
 

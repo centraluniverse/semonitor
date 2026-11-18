@@ -172,7 +172,6 @@ def test_the_umask_is_restored_after_opening(rotating: Any) -> None:
     assert current == 0o027
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #30")
 def test_the_umask_is_restored_when_opening_fails(
     module: ModuleType, workdir: Path
 ) -> None:
@@ -194,7 +193,6 @@ def test_the_umask_is_restored_when_opening_fails(
     assert current == 0o027
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #30")
 def test_a_failure_to_open_is_not_swallowed(
     module: ModuleType, workdir: Path
 ) -> None:
