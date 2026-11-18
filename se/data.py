@@ -511,15 +511,15 @@ def check_values(msg_data):
         # 3 phase inverters are the only ones with Vac1 (see inv3PhItems)
         kind = "inverter3" if "Vac1" in dev else "inverter"
         rules = limits[kind].get(dev_id, limits[kind][None])
-        dev = dict(dev)
+        values = dict(dev)
         if dev.get("Interval") and "Eac" in dev:
-            dev["Pavg"] = dev["Eac"] * 3600 / dev["Interval"]
+            values["Pavg"] = dev["Eac"] * 3600 / dev["Interval"]
         phases = [(f"Vac{p}", f"Iac{p}") for p in (1, 2, 3)]
         if kind == "inverter3" and all(
             v in dev and i in dev for v, i in phases
         ):
-            dev["Sac"] = sum(dev[v] * dev[i] for v, i in phases)
-        devices.append((kind, dev_id, dev, rules))
+            values["Sac"] = sum(dev[v] * dev[i] for v, i in phases)
+        devices.append((kind, dev_id, values, rules))
     found = {"error": [], "warning": []}
     for kind, dev_id, dev, rules in devices:
         for field, rule in rules.items():
