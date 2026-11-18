@@ -3,12 +3,12 @@
 # SolarEdge inverter performance monitoring using the SolarEdge protocol
 
 import os
-import pathlib
 import struct
 import sys
 import threading
 import time
 from builtins import bytes
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn
 
 import se.commands
@@ -315,14 +315,14 @@ def block(
 # get next sequence number
 def nextSeq() -> int:
     try:
-        with pathlib.Path(SEQ_FILE_NAME).open() as seqFile:
+        with Path(SEQ_FILE_NAME).open() as seqFile:
             seq = int(seqFile.read().rstrip("\n"))
         seq += 1
         if seq > 65535:
             seq = 1
     except OSError:
         seq = 1
-    with pathlib.Path(SEQ_FILE_NAME).open("w") as seqFile:
+    with Path(SEQ_FILE_NAME).open("w") as seqFile:
         seqFile.write(str(seq) + "\n")
     return seq
 
@@ -388,7 +388,7 @@ if __name__ == "__main__":
         main()
     except BrokenPipeError:
         # the reader is gone, so nothing may be flushed to it at exit
-        with pathlib.Path(os.devnull).open("w") as devnull:
+        with Path(os.devnull).open("w") as devnull:
             os.dup2(devnull.fileno(), 1)  # the stdout descriptor
         terminate(1, "The reader of the output is gone")
     except OSError as ex:

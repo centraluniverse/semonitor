@@ -13,15 +13,15 @@
 
 import binascii
 import contextlib
-import pathlib
 import sys
+from pathlib import Path
 from typing import BinaryIO
 
 with contextlib.ExitStack() as files:
-    logFile = files.enter_context(pathlib.Path(sys.argv[1]).open())
+    logFile = files.enter_context(Path(sys.argv[1]).open())
     dataFile: BinaryIO
     try:
-        dataFile = files.enter_context(pathlib.Path(sys.argv[2]).open("wb"))
+        dataFile = files.enter_context(Path(sys.argv[2]).open("wb"))
     except IndexError:
         dataFile = sys.stdout.buffer
 

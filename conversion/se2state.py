@@ -5,9 +5,9 @@
 
 import getopt
 import json
-import pathlib
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from common import open_input
@@ -36,7 +36,7 @@ def avgItems(itemDict: dict[str, Any], itemAttr: str) -> float:
 
 def writeState(stateDict: dict[str, Any], outFileName: str) -> None:
     # update the state file
-    with pathlib.Path(outFileName).open("w") as outFile:
+    with Path(outFileName).open("w") as outFile:
         json.dump(stateDict, outFile)
 
 
@@ -79,7 +79,7 @@ if initialize:
 else:
     # start with values from the file if it exists
     try:
-        with pathlib.Path(outFileName).open() as stateFile:
+        with Path(outFileName).open() as stateFile:
             stateDict = json.load(stateFile)
     except OSError:
         pass

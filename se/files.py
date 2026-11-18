@@ -1,8 +1,8 @@
 # SolarEdge input data and file management
 
 import logging
-import pathlib
 import sys
+from pathlib import Path
 from typing import BinaryIO, cast, overload
 
 import serial
@@ -22,7 +22,7 @@ def openInFile(inFileName: str) -> BinaryIO:
     if inFileName == "stdin":
         return sys.stdin.buffer
     # Explicitly specify mode rb to keep Windows happy!
-    return pathlib.Path(inFileName).open("rb")
+    return Path(inFileName).open("rb")
 
 
 # close the data source
@@ -44,7 +44,7 @@ def openOutFile(
 
 def openOutFile(fileName: str | None, writeMode: str = "wb") -> BinaryIO | None:
     if fileName:
-        return cast("BinaryIO", pathlib.Path(fileName).open(writeMode))
+        return cast("BinaryIO", Path(fileName).open(writeMode))
     return None
 
 
