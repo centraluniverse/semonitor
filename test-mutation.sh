@@ -23,7 +23,7 @@ if ! "${VENV}/bin/python" --version > '/dev/null' 2>&1; then
 	python3 -m venv --clear "${VENV}"
 fi
 "${VENV}/bin/python" -m pip install --quiet --upgrade pip
-"${VENV}/bin/python" -m pip install --quiet --upgrade --group 'mutation'
+"${VENV}/bin/python" -m pip install --quiet --upgrade '.[all]' --group 'mutation'
 
 if [ -n "${MUTATION_BASE:-}" ]; then
 	_changed="$(git diff --name-only --diff-filter='d' "${MUTATION_BASE}...HEAD" -- \
