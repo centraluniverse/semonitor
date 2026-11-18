@@ -2,6 +2,7 @@
 
 # SolarEdge inverter performance monitoring using the SolarEdge protocol
 
+import dataclasses
 import logging
 import os
 import struct
@@ -34,6 +35,16 @@ threadLock = threading.Lock()  # lock to synchronize reads and writes
 masterEvent = threading.Event()  # event to signal RS485 master release
 
 
+@dataclasses.dataclass
+class Files:
+    """The files semonitor reads from and writes to."""
+
+    data: object  # the serial device or file to read the data from
+    out: object  # the file to write the JSON to
+    rec: object  # the file to record the data to, if any
+    rej: object = None  # the file to record the discarded frames to, if any
+
+
 # program termination
 def terminate(code=0, msg=b""):
     if code == 0:
@@ -44,13 +55,13 @@ def terminate(code=0, msg=b""):
 
 
 # process the input data
-def readData(args, mode, state, dataFile, recFile, outFile, rejects):
+def readData(args, mode, state, files):
     eof = False
     if mode.passiveMode:
         # skip data until the start of the first complete message
-        (msg, eof) = se.msg.readMsg(dataFile, recFile, mode, state)
+        (msg, eof) = se.msg.readMsg(files.data, files.rec, mode, state)
     while not eof:
-        (msg, eof) = se.msg.readMsg(dataFile, recFile, mode, state)
+        (msg, eof) = se.msg.readMsg(files.data, files.rec, mode, state)
         if eof:  # end of file
             logger.info("End of file")
         if msg == b"\x00" * len(msg):  # ignore messages containing all zeros
@@ -59,16 +70,7 @@ def readData(args, mode, state, dataFile, recFile, outFile, rejects):
             with threadLock:
                 se.logutils.setState(state, "threadLock", value=True)
                 try:
-                    processMsg(
-                        msg,
-                        args,
-                        mode,
-                        state,
-                        dataFile,
-                        recFile,
-                        outFile,
-                        rejects,
-                    )
+                    processMsg(msg, args, mode, state, files)
                 except Exception as ex:
                     logger.info("Failed to parse message: %s", ex)
                     for line in se.logutils.format_data(msg):
@@ -79,7 +81,7 @@ def readData(args, mode, state, dataFile, recFile, outFile, rejects):
 
 
 # process a received message
-def processMsg(msg, args, mode, state, dataFile, recFile, outFile, rejects):
+def processMsg(msg, args, mode, state, files):
     # parse the message
     (msgSeq, fromAddr, toAddr, function, data) = se.msg.parseMsg(msg)
     if function == 0:
@@ -108,13 +110,13 @@ def processMsg(msg, args, mode, state, dataFile, recFile, outFile, rejects):
                     msg.hex(),
                 )
                 if args.strict:
-                    if rejects:
+                    if files.rej:
                         # the frame as received: the barker, then the message
                         # with its original CRC, so that it replays
-                        se.msg.recordMsg(se.msg.magic + msg, rejects)
+                        se.msg.recordMsg(se.msg.magic + msg, files.rej)
                     return
             # write performance data to output file
-            se.data.writeData(msgData, outFile)
+            se.data.writeData(msgData, files.out)
         if mode.masterMode:  # send reply
             replyFunction = b""
             if (
@@ -148,7 +150,7 @@ def processMsg(msg, args, mode, state, dataFile, recFile, outFile, rejects):
                 msg = se.msg.formatMsg(
                     msgSeq, toAddr, fromAddr, replyFunction, replyData
                 )
-                se.msg.sendMsg(dataFile, msg, recFile)
+                se.msg.sendMsg(files.data, msg, files.rec)
 
 
 # RS485 master commands thread
@@ -198,7 +200,7 @@ def masterGrant(state, dataFile, recFile, slaveAddr):
 
 
 # perform the specified commands
-def doCommands(args, mode, state, dataFile, recFile, outFile):
+def doCommands(args, mode, state, files):
     for command in args.commands:
         # format the command parameters
         function = int(command[0], 16)
@@ -207,7 +209,7 @@ def doCommands(args, mode, state, dataFile, recFile, outFile):
         seq = nextSeq()
         # send the command
         se.msg.sendMsg(
-            dataFile,
+            files.data,
             se.msg.formatMsg(
                 seq,
                 MASTER_ADDR,
@@ -215,13 +217,13 @@ def doCommands(args, mode, state, dataFile, recFile, outFile):
                 function,
                 struct.pack(struct_fmt, *tuple(params)),
             ),
-            recFile,
+            files.rec,
         )
         if mode.masterMode:  # send RS485 master command
             # grant control of the bus to the slave
-            masterGrant(state, dataFile, recFile, args.slaves[0])
+            masterGrant(state, files.data, files.rec, args.slaves[0])
         # wait for the response to the command
-        (msg, _eof) = se.msg.readMsg(dataFile, recFile, mode, state)
+        (msg, _eof) = se.msg.readMsg(files.data, files.rec, mode, state)
         (_msgSeq, _fromAddr, _toAddr, response, data) = se.msg.parseMsg(msg)
         msgData = se.data.parseData(response, data)
         # write response to output file
@@ -232,7 +234,7 @@ def doCommands(args, mode, state, dataFile, recFile, outFile):
                 "sequence": seq,
                 "data": msgData,
             },
-            outFile,
+            files.out,
         )
         # wait a bit before sending the next one
         time.sleep(COMMAND_DELAY)
@@ -249,7 +251,7 @@ def startMaster(args):
     logger.info("starting %s", MASTER_THREAD_NAME)
 
 
-def readInput(args, mode, state, dataFile, recFile, outFile, rejects):
+def readInput(args, mode, state, files):
     """
     Read the input, and log the device that failed if it does.
 
@@ -257,19 +259,19 @@ def readInput(args, mode, state, dataFile, recFile, outFile, rejects):
         True at the end of the input, False when reading the input failed.
     """
     try:
-        readData(args, mode, state, dataFile, recFile, outFile, rejects)
+        readData(args, mode, state, files)
     except OSError as ex:
         error = ex
     else:
         return True
-    se.files.closeData(dataFile)
-    logger.error("Reading %s failed: %s", dataFile.name, error)
+    se.files.closeData(files.data)
+    logger.error("Reading %s failed: %s", files.data.name, error)
     return False
 
 
-def readPassive(args, mode, state, dataFile, recFile, outFile, rejects):
+def readPassive(args, mode, state, files):
     """Read the input to its end, and exit with an error if that fails."""
-    if not readInput(args, mode, state, dataFile, recFile, outFile, rejects):
+    if not readInput(args, mode, state, files):
         terminate(1, "Reading the input failed, exiting")
 
 
@@ -337,20 +339,22 @@ def main():
             args.outfile, "ab" if args.append else "wb"
         )
 
+    files = Files(dataFile, outFile, recFile, rejFile)
+
     # figure out what to do based on the mode of operation
     if mode.passiveMode:  # only reading from file or serial device
         # read until eof then terminate
-        readPassive(args, mode, state, dataFile, recFile, outFile, rejFile)
+        readPassive(args, mode, state, files)
     # reading and writing to a serial device
     elif args.commands:  # commands were specified
         # perform commands then terminate
-        doCommands(args, mode, state, dataFile, recFile, outFile)
+        doCommands(args, mode, state, files)
     else:  # interacting over RS232 or RS485
         # start a separate thread for reading
         readThread = threading.Thread(
             name=READ_THREAD_NAME,
             target=readInput,
-            args=(args, mode, state, dataFile, recFile, outFile, rejFile),
+            args=(args, mode, state, files),
         )
         readThread.daemon = True
         readThread.start()
