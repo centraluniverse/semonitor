@@ -1362,7 +1362,7 @@ def test_explorer_keeps_the_device_type_and_serial_unsigned():
 
     assert dev["seType"] == "0x8001"
     assert dev.devType == "explore_0x8001"
-    assert dev._dev == 0x8001
+    assert dev.se_type == 0x8001
     assert list(dev.wrap_in_ids()["explore_0x8001"]) == [0x7F104920]
 
 
