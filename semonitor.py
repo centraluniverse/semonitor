@@ -145,41 +145,54 @@ def processMsg(msg, args, mode, state, files):
             if passed:
                 se.data.writeData(msgData, files.out)
         if mode.masterMode:  # send reply
-            replyFunction = b""
-            if (
-                function == se.commands.PROT_CMD_SERVER_POST_DATA
-            ):  # performance data
-                if not passed and nackFrame(fromAddr):
-                    replyFunction = se.commands.PROT_RESP_NACK
-                else:
-                    replyFunction = se.commands.PROT_RESP_ACK
-                replyData = b""
-            elif (
-                function == se.commands.PROT_CMD_SERVER_GET_PRIVKEY
-            ):  # send ack
-                replyFunction = se.commands.PROT_RESP_ACK
-                replyData = b""
-            elif (
-                function == se.commands.PROT_CMD_SERVER_GET_GMT
-            ):  # time request
-                # set time
-                replyFunction = se.commands.PROT_RESP_SERVER_GMT
-                replyData = se.data.formatTime(
-                    int(time.time()),
-                    (time.localtime().tm_hour - time.gmtime().tm_hour)
-                    * 60
-                    * 60,
-                )
-            elif (
-                function == se.commands.PROT_RESP_POLESTAR_MASTER_GRANT_ACK
-            ):  # RS485 master release
-                masterEvent.set()
-                se.logutils.setState(state, "masterEvent", masterEvent.is_set())
+            (replyFunction, replyData) = master_reply(
+                function, state, nack=not passed and nackFrame(fromAddr)
+            )
             if replyFunction:
                 msg = se.msg.formatMsg(
                     msgSeq, toAddr, fromAddr, replyFunction, replyData
                 )
                 se.msg.sendMsg(files.data, msg, files.rec)
+
+
+def master_reply(function, state, *, nack=False):
+    """
+    Return the RS485 master's reply to a message.
+
+    Acknowledges data and key messages, answers time requests with the
+    current GMT time, and releases the bus on a grant acknowledgment.
+
+    Args:
+        function: The function of the message.
+        state: The state variables, to log the master event in.
+        nack: Whether the data of the message was discarded, which is
+            answered with a NACK so the inverter can send it again.
+
+    Returns:
+        A tuple (function, data) of the reply. The function is b"" when no
+        reply is needed.
+    """
+    if nack and function == se.commands.PROT_CMD_SERVER_POST_DATA:
+        return (se.commands.PROT_RESP_NACK, b"")
+    if function in (
+        se.commands.PROT_CMD_SERVER_POST_DATA,
+        se.commands.PROT_CMD_SERVER_GET_PRIVKEY,
+    ):  # send ack
+        return (se.commands.PROT_RESP_ACK, b"")
+    if function == se.commands.PROT_CMD_SERVER_GET_GMT:
+        # set time
+        return (
+            se.commands.PROT_RESP_SERVER_GMT,
+            se.data.formatTime(
+                int(time.time()),
+                (time.localtime().tm_hour - time.gmtime().tm_hour) * 60 * 60,
+            ),
+        )
+    if function == se.commands.PROT_RESP_POLESTAR_MASTER_GRANT_ACK:
+        # RS485 master release
+        masterEvent.set()
+        se.logutils.setState(state, "masterEvent", masterEvent.is_set())
+    return (b"", b"")
 
 
 # RS485 master commands thread
