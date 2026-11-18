@@ -9,8 +9,8 @@
 ## Originally sourced from the gist at https://gist.github.com/marcelom/4218010
 
 import logging
-import pathlib
 import sys
+from pathlib import Path
 
 import SocketServer
 
@@ -22,8 +22,7 @@ HOST, PORT = "0.0.0.0", 514
 # NO USER SERVICEABLE PARTS BELOW HERE...
 #
 
-if not pathlib.Path(LOG_DIR).is_dir():
-    pathlib.Path(LOG_DIR).mkdir()
+Path(LOG_DIR).mkdir(exist_ok=True)
 
 logging.basicConfig(
     level=logging.INFO,

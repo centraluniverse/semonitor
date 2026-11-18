@@ -1,10 +1,8 @@
 # SolarEdge input data and file management
 
 import logging
-import os
-import pathlib
-import stat
 import sys
+from pathlib import Path
 
 import serial
 
@@ -20,7 +18,7 @@ def openInFile(inFileName):
     if inFileName == "stdin":
         return sys.stdin.buffer
     # Explicitly specify mode rb to keep Windows happy!
-    return pathlib.Path(inFileName).open("rb")
+    return Path(inFileName).open("rb")
 
 
 # close the data source
@@ -32,22 +30,18 @@ def closeData(dataFile):
 # open the output file if it is specified
 def openOutFile(fileName, writeMode="wb"):
     if fileName:
-        return pathlib.Path(fileName).open(writeMode)
+        return Path(fileName).open(writeMode)
     return None
 
 
 def rejectName(fileName):
     if fileName is None:
         return None
+    path = Path(fileName)
     # not for a device or pipe, such as -r /dev/null
-    if pathlib.Path(fileName).exists() and not stat.S_ISREG(
-        os.stat(fileName).st_mode
-    ):
+    if path.exists() and not path.is_file():
         return None
-    base, ext = os.path.splitext(fileName)
-    if ext:
-        return base + ".rej" + ext
-    return fileName + ".rej"
+    return str(path.with_suffix(f".rej{path.suffix}"))
 
 
 # close output files
