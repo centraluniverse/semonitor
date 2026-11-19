@@ -80,7 +80,6 @@ words:
   - numprocesses
   - perflint
   - pygrep
-  - redef
   - pyupgrade
   - refurb
   - testpaths

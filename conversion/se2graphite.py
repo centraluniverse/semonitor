@@ -10,12 +10,11 @@ import time
 
 from common import open_input, unwrap_metrics_dict
 
-try:
+if sys.platform == "win32":  # pragma: no cover, needs Windows
+    # syslog is not available on Windows
+    import seWindowsSyslog as syslog
+else:
     import syslog
-except ImportError:
-    # Allow for the fact that syslog is not (to my knowledge) available on
-    # Windows
-    import seWindowsSyslog as syslog  # type: ignore[no-redef]  # it stands in for syslog
 
 
 def log(*args: str) -> None:
