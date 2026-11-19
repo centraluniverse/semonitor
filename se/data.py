@@ -66,14 +66,16 @@ NO_ARGUMENTS = frozenset(
 
 # parse the message data
 def parseData(function, data):
+    name = se.commands.code2function.get(function, "unknown function")
     if function in NO_ARGUMENTS:
-        return "".join(x.encode("hex") for x in data)
-    parser = DATA_PARSERS.get(function)
-    if parser is not None:
-        return parser(data)
-    # unknown function type
-    logger.info("Unknown function 0x%04x", function)
-    return codecs.encode(data, "hex").decode("ascii")
+        parsed = "".join(x.encode("hex") for x in data)
+    elif function in DATA_PARSERS:
+        parsed = DATA_PARSERS[function](data)
+    else:
+        logger.info("No parser for %s (0x%04x)", name, function)
+        return codecs.encode(data, "hex").decode("ascii")
+    logger.debug("Parsed %s (0x%04x)", name, function)
+    return parsed
 
 
 def parseEnergyStats(data):
