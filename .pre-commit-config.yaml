@@ -172,11 +172,13 @@ repos:
         name: mypy
         language: python
         additional_dependencies:
+          - ifaddr
           - mypy
           - pytest
           - types-paho-mqtt
           - types-pyserial
           - types-python-dateutil
+          - zeroconf
         entry: mypy
         pass_filenames: false
         types_or: [python, pyi]
