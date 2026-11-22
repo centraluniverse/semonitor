@@ -84,7 +84,7 @@ def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Env]:
 def run_se2graphite(
     monkeypatch: pytest.MonkeyPatch, *args: str, stdin: str = ""
 ) -> FakeSocket:
-    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "-t", *map(str, args)])
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "-e", *map(str, args)])
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
     runpy.run_path(str(SCRIPT), run_name="__main__")
     (connection,) = FakeSocket.instances
@@ -249,7 +249,7 @@ def test_the_base_is_prepended_with_a_dot(
 ) -> None:
     connection = run_se2graphite(
         monkeypatch,
-        "-b",
+        "-P",
         "home.solar",
         stdin=line(inverters={"I1": device(Pac=1)}),
     )
@@ -650,7 +650,7 @@ def test_connecting_to_a_dead_graphite_times_out_after_ten_seconds(
 
 def test_the_base_gets_a_dot_appended(monkeypatch: pytest.MonkeyPatch) -> None:
     connection = run_main(
-        monkeypatch, "-b", "home", stdin=line(inverters={"I1": device(Pac=1)})
+        monkeypatch, "-P", "home", stdin=line(inverters={"I1": device(Pac=1)})
     )
 
     assert unpack(connection.sent[0])[0][0] == "home.inverters.I1.Pac"
