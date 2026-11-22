@@ -238,7 +238,7 @@ battery) encountered that is suitable for input to a spreadsheet.
 
 `se2graphite` reads a file containing JSON performance data and sends it to a
 graphite server's "pickle listener" port, with multiple metrics per
-transmission. With `-t` it sends it to the "text listener" port instead, one
+transmission. With `-e` it sends it to the "text listener" port instead, one
 metric at a time.
 
 
@@ -294,24 +294,25 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
 #### Options
 
 ```text
-    -a                   append to existing output files
-    -b                   baud rate for serial data source (default: 115200)
-    -c cmd[/cmd/...]     send the specified command functions
-    -d debugfile         where to send debug messages (stdout|syslog|filename)
-                         (default: syslog)
-    -f                   wait for appended data as the input file grows
+    -a, --append         append to existing output files
+    -b, --baudrate baud  baud rate for serial data source (default: 115200)
+    -c, --commands cmd[/cmd/...]
+                         send the specified command functions
+    -d, --logfile file   where to send debug messages (stderr|syslog|filename)
+                         (default: stderr)
+    -f, --follow         wait for appended data as the input file grows
                          (as in tail -f)
-    -m                   function as an RS485 master
-    -n HH:MM|default|event
+    -m, --master         function as an RS485 master
+    -n, --nadir HH:MM|default|event
                          exit once a day at the nadir, when the sun is lowest,
                          or when the inverter sends its end-of-day event
-    -o outfile           write performance data to the specified file in
+    -o, --outfile file   write performance data to the specified file in
                          JSON format (default: stdout)
                          __date__ and __time__ are replaced with the
                          current date and time, also in folders __date__/o.json
-    -r recfile           file to record all incoming and outgoing messages to
+    -r, --record recfile file to record all incoming and outgoing messages to
                          (supports __date__ and __time__)
-    -R level             repair a frame with one bit wrong, or a damaged length,
+    -R, --repair level   repair a frame with one bit wrong, or a damaged length,
                          when that is the only fault: crc (a bit of the
                          checksum), data (a bit of the header or data, which
                          implies crc) or length (a length field). A
@@ -332,12 +333,14 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
                          end of a run the counts of rejected and repaired
                          messages, and of frames with implausible values, are
                          logged.
-    -s inv[,inv,...]     comma delimited list of SolarEdge slave inverter IDs
-    -S                   discard data with implausible values
+    -s, --slave inv[,inv,...]
+                         comma delimited list of SolarEdge slave inverter IDs
+    -S, --strict         discard data with implausible values
                          (default: log an error and pass on)
-    -t 2|4               data source type (2=RS232, 4=RS485)
-    -v                   verbose output
-    -x                   halt on data exception
+    -t, --type 2|4       data source type (2=RS232, 4=RS485)
+    -v, --verbose        verbose output
+    -x, --xerror         halt on data exception
+    -h, --help           show the help message and exit
 ```
 
 
@@ -488,11 +491,13 @@ optimizers.
 #### Options
 
 ```text
-    -i inverter[,inverter...] Initialize the state file using the specified inverter
-                    IDs rather than using an existing one.
-    -o stateFile    File containing the current (last read) data values for each
-                    inverter and optimizer values from the input file. It will
-                    be overwritten every time that new data is read.
+    -s, --slave inverter[,inverter...]
+                    Initialize the state file using the specified SolarEdge
+                    slave inverter IDs rather than using an existing one.
+    -S, --state-file stateFile
+                    File containing the current (last read) data values for
+                    each inverter and optimizer values from the input file. It
+                    will be overwritten every time that new data is read.
     -h, --help      show the help message and exit
 ```
 
@@ -504,7 +509,7 @@ data to the file yyyymmdd.json and also maintain the file solar.json with the
 current state.
 
 ```sh
-    semonitor -t 4 /dev/ttyUSB0 | tee yyyymmdd.json | se2state -o solar.json
+    semonitor -t 4 /dev/ttyUSB0 | tee yyyymmdd.json | se2state -S solar.json
 ```
 
 
@@ -565,19 +570,23 @@ Convert SolarEdge inverter performance monitoring data from JSON to CSV.
 #### Options
 
 ```text
-    -a              append to inverter and optimizer files
-    -d delim        csv file delimiter (default: ",")
-    -t              write column headers to csv files
-    -p csvPrefix    prefix for all csv filenames
-    -i invFile      deprecated - use -p instead
-    -o optFile      deprecated - use -p instead
+    -a, --append    append to inverter and optimizer files
+    -F, --delimiter delim
+                    csv file delimiter (default: ",")
+    -L, --headers   write column headers to csv files
+    -P, --prefix csvPrefix
+                    prefix for all csv filenames
+    -i invFile      deprecated - use -P instead
+    -o optFile      deprecated - use -P instead
+    -e              deprecated - use -P instead
+    -h, --help      show the help message and exit
 ```
 
 
 #### Examples
 
 ```sh
-    se2csv -p yyyymmdd -t yyyymmdd.json
+    se2csv -P yyyymmdd -L yyyymmdd.json
 ```
 
 Read from SE data file `yyyymmdd.json` and write CSV data with headers, for each
@@ -588,7 +597,7 @@ device type encountered (e.g. optimizers, inverters, batteries), to files called
 ### se2graphite
 
 Send SolarEdge performance monitoring data from JSON to a graphite pickle
-listener port, or with `-t`, to a graphite text listener port.
+listener port, or with `-e`, to a graphite text listener port.
 
 
 #### Usage
@@ -608,11 +617,15 @@ listener port, or with `-t`, to a graphite text listener port.
 #### Options
 
 ```text
-    -b base         base prefix for the names of the metrics sent to graphite
-    -H host         the host url or IP address of the graphite server (default: "localhost")
-    -p port         the port number of the graphite / carbon listener port (default: 2004, or 2003 with -t)
-    -t              send the metrics to the text listener port, one metric at a time, instead of the pickle listener port
-    -f              follow (wait for new data to be written to) the JSON inFile
+    -P, --prefix prefix
+                    prefix for the names of the metrics sent to graphite
+    -H, --host host the host url or IP address of the graphite server
+                    (default: "localhost")
+    -p, --port port the port number of the graphite / carbon listener port
+                    (default: 2004, or 2003 with -e)
+    -e, --text      send the metrics to the text listener port, one metric at
+                    a time, instead of the pickle listener port
+    -f, --follow    follow (wait for new data to be written to) the JSON inFile
     -h, --help      show the help message and exit
 ```
 
@@ -623,7 +636,7 @@ host in scripts too.
 #### Examples
 
 ```sh
-    se2graphite -b "semonitor" yyyymmdd.json
+    se2graphite -P "semonitor" yyyymmdd.json
 ```
 
 Send all numeric metric data for each device encountered in `yyyymmdd.json` to
@@ -648,7 +661,7 @@ arrives.
 In graphite / whisper all metric names will begin with "semonitor."
 
 ```sh
-    se2graphite -t -b "semonitor" yyyymmdd.json
+    se2graphite -e -P "semonitor" yyyymmdd.json
 ```
 
 Send all numeric metric data for each device encountered in `yyyymmdd.json` to
@@ -660,6 +673,81 @@ between each transmission.
 If the `-f` option had been included, `se2graphite` would follow (wait for new
 JSON lines to be written to) the inFile (`yyyymmdd.json`) until interrupted
 (Ctrl-C) or otherwise killed.
+
+
+### se2file
+
+Write the output of semonitor, unprocessed, to JSON files named after the day
+and hour in which each message was received.
+
+
+#### Usage
+
+```sh
+    se2file options [inFile]
+```
+
+
+#### Arguments
+
+```text
+    inFile          File containing performance data in JSON format (default:
+                    stdin)
+```
+
+
+#### Options
+
+```text
+    -B, --basedir baseDir
+                    base directory to put the files into (required)
+    -P, --prefix prefix
+                    prefix for all JSON filenames (default: solardata_)
+    -D, --daily     store daily files (YYYY-MM-DD) instead of hourly files
+                    (YYYY-MM-DD-hh); results in larger files
+    -l, --linger seconds
+                    close the open output files after this many seconds without
+                    new data, and wait for more data (default: 120)
+    -M, --make-daily-dir
+                    create a directory per day (YYYY-MM-DD) for the files;
+                    otherwise all files go into the base directory
+    -w, --wait      wait forever for data on stdin, e.g. for a live semonitor
+    -v, --verbose   turn on very verbose debug messages
+    -h, --help      show the help message and exit
+```
+
+
+#### Examples
+
+```sh
+    semonitor -t 4 /dev/ttyUSB0 | se2file -B /var/lib/semonitor -w
+```
+
+
+### se2influx
+
+Read semonitor output and write it to an InfluxDB, and optionally a log file.
+
+
+#### Usage
+
+```sh
+    se2influx [options]
+```
+
+
+#### Options
+
+```text
+    -H, --host HOST         hostname to connect to InfluxDB (default: localhost)
+    -p, --port PORT         port to connect to InfluxDB (default: 8086)
+    -u, --username USER     username to connect as (default: root)
+    -W, --password PASSWORD password of the user (default: none)
+    -h, --help              show the help message and exit
+```
+
+The other options are long only, for example `--database`, `--ssl` and
+`--queue_size`. `se2influx --help` lists all of them.
 
 
 ### se2mqtt
@@ -688,11 +776,16 @@ the JSON input is published as the state so far.
 All of these are required.
 
 ```text
-    -c clientID     Mosquitto client ID
-    -u user         Mosquitto client user ID
-    -p password     Mosquitto client password
-    -s server       Mosquitto server (DNS or IP address)
-    -t topic        Mosquitto MQTT topic to publish to
+    -j, --client-id clientID
+                    Mosquitto client ID
+    -u, --username user
+                    Mosquitto client user ID
+    -W, --password password
+                    Mosquitto client password
+    -H, --host server
+                    Mosquitto server (DNS or IP address)
+    -T, --topic topic
+                    Mosquitto MQTT topic to publish to
     -h, --help      show the help message and exit
 ```
 
@@ -700,8 +793,8 @@ All of these are required.
 #### Examples
 
 ```sh
-    semonitor -t 4 /dev/ttyUSB0 | se2mqtt -c solaredge -u solaredge \
-      -p s0lar3dg3 -s mosquitto.domain.local -t /ha/value/solaredge
+    semonitor -t 4 /dev/ttyUSB0 | se2mqtt -j solaredge -u solaredge \
+      -W s0lar3dg3 -H mosquitto.domain.local -T /ha/value/solaredge
 ```
 
 
@@ -890,22 +983,23 @@ Use `pee` to pipe `stdout` concurrently to run multiple outputs simultaneously.
 
 ```sh
 semonitor <your-semonitor-args> | pee \
-  "se2mqtt -c solaredge -u dummy -p dummy -s localhost -t /ha/value/solaredge" \
-  "se2graphite -t -H localhost -b solaredge" \
-  "se2influx --host localhost --port 8086 --database solaredge" \
-  "se2state -i <inverter-serials> -o /tmp/solar.json" \
+  "se2mqtt -j solaredge -u dummy -W dummy -H localhost -T /ha/value/solaredge" \
+  "se2graphite -e -H localhost -P solaredge" \
+  "se2influx -H localhost -p 8086 --database solaredge" \
+  "se2state -s <inverter-serials> -S /tmp/solar.json" \
   "cat"
 ```
 
 * **Live terminal output:** `"cat"` mirrors the JSON stream to your console;
   remove `"cat"` to run quietly.
 * **Dummy credentials:** Even with anonymous access enabled on Mosquitto,
-  `se2mqtt` requires all of its options, so `-u` and `-p` have to be given.
+  `se2mqtt` requires all of its options, so `-u` and `-W` have to be given.
   `se2influx` defaults to the user `root` and no password.
-* **State file:** `se2state` needs `-o` to know where to keep its state, and
-  `-i` with the serial numbers of the inverters the first time, to create it.
+* **State file:** `se2state` needs `-S` to know where to keep its state, and
+  `-s` with the serial numbers of the inverters the first time, to create it.
 * **Options:** every tool answers `-h` and `--help`, and lists its options
-  there. The options are described in their sections above.
+  there. Long options start with two dashes (`--host`); each section above
+  gives the short and long form of every option.
 
 
 #### Inspect Data & Clean Up
