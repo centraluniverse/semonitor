@@ -110,7 +110,7 @@ words:
   - tzutc
   - unhexlify
   # programs and files of this project
-  - debugfile
+  - hass
   - infile
   - recfile
   - seextract

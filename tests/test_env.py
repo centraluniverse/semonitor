@@ -399,7 +399,7 @@ def test_commands_are_split_per_command_and_argument(
 def test_invalid_commands_are_rejected(usage_error, value, bad):
     message = usage_error("-c", value, "-s", "1")
 
-    assert message == f"argument -c: Invalid command: {bad}\n"
+    assert message == f"argument -c/--commands: Invalid command: {bad}\n"
 
 
 @pytest.mark.parametrize(
@@ -431,7 +431,7 @@ def test_slaves_are_a_list_of_ids(get_args, value, expected):
 def test_invalid_slaves_are_rejected(usage_error, value, bad):
     message = usage_error("-s", value)
 
-    assert message == f"argument -s: Invalid slave ID: {bad}\n"
+    assert message == f"argument -s/--slave: Invalid slave ID: {bad}\n"
 
 
 @pytest.mark.parametrize("value", ["2", "4"])
@@ -445,7 +445,7 @@ def test_type_accepts_rs232_and_rs485(get_args, serial_port, value):
 def test_type_rejects_other_values(usage_error, value):
     message = usage_error("-t", value)
 
-    assert message.startswith("argument -t: invalid choice: ")
+    assert message.startswith("argument -t/--type: invalid choice: ")
 
 
 @pytest.mark.parametrize("option", ["-p"])
@@ -458,7 +458,7 @@ def test_options_of_other_versions_are_gone(usage_error, option):
 def test_baudrate_must_be_a_number(usage_error):
     message = usage_error("-b", "fast")
 
-    assert "argument -b: invalid int value: 'fast'" in message
+    assert "argument -b/--baudrate: invalid int value: 'fast'" in message
 
 
 def test_unknown_option_is_a_usage_error(usage_error):
@@ -948,25 +948,32 @@ def test_semonitor_exits_with_2_on_bad_arguments(run_semonitor, argv, message):
 
 HELP_FRAGMENTS = [
     "Parse Solaredge data to extract inverter and optimizer telemetry",
-    "datasource input filename or serial port (default: stdin)",
-    "-h, --help show this help message and exit",
-    "-a append to existing output files (default: False)",
-    "-b BAUDRATE baud rate for serial data source (default: 115200)",
-    "-c COMMANDS send the specified command functions (default: [])",
-    "-d LOGFILE Where to write log messages: either a file name or one of "
-    "['stderr', 'syslog']. (default: stderr)",
-    "-f Wait for appended data as the input file grows (as in tail -f). "
-    "(default: False)",
-    "-m function as an RS485 master (default: False)",
-    "-o OUTFILE Write performance data to the specified file in JSON format "
-    "(default: stdout). Supports __date__ and __time__. (default: stdout)",
-    "-r RECORD file to record all incoming and outgoing messages to. "
-    "Supports __date__ and __time__. (default: None)",
-    "-s SLAVES comma-delimited list of SolarEdge slave inverter IDs "
-    "(default: [])",
-    "-t {2,4} serial data source type (2=RS232, 4=RS485) (default: None)",
-    "-v verbose output (default: 0)",
-    "-x halt on data exception (default: False)",
+    "input filename or serial port (default: stdin)",
+    "show this help message and exit",
+    "append to existing output files (default: False)",
+    "baud rate for serial data source (default: 115200)",
+    "send the specified command functions (default: [])",
+    (
+        "Where to write log messages: either a file name or one of "
+        "['stderr', 'syslog']. (default: stderr)"
+    ),
+    (
+        "Wait for appended data as the input file grows (as in tail -f). "
+        "(default: False)"
+    ),
+    "function as an RS485 master (default: False)",
+    (
+        "Write performance data to the specified file in JSON format "
+        "(default: stdout). Supports __date__ and __time__. (default: stdout)"
+    ),
+    (
+        "file to record all incoming and outgoing messages to. "
+        "Supports __date__ and __time__. (default: None)"
+    ),
+    "comma-delimited list of SolarEdge slave inverter IDs (default: [])",
+    "serial data source type (2=RS232, 4=RS485) (default: None)",
+    "verbose output (default: 0)",
+    "halt on data exception (default: False)",
 ]
 
 
