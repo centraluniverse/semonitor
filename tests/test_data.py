@@ -416,7 +416,6 @@ def test_functions_without_argument_decode_to_nothing() -> None:
         assert se.data.parse_data(function, b"") == ""
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #13")
 @pytest.mark.parametrize("function", NO_ARGUMENT_FUNCTIONS)
 def test_functions_without_argument_hex_dump_a_payload_anyway(
     function: int,
@@ -913,7 +912,6 @@ def test_format_date_time_of_an_invalid_stamp_is_invalid(
     assert caplog.messages[0].startswith(f"Invalid timestamp: {stamp} ")
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #38")
 def test_format_date_time_of_an_out_of_range_stamp_is_the_hex_bytes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
