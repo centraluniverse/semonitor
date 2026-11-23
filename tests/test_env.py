@@ -733,7 +733,6 @@ def test_rs232_mode_is_not_passive(
     assert not mode.passive_mode
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #39")
 @pytest.mark.parametrize("serial_type", ["2", "4"])
 def test_serial_device_is_followed(
     get_args: Callable[..., Any], serial_port: str, serial_type: str
@@ -959,9 +958,9 @@ def test_stdin_is_never_looked_up_as_a_serial_port(
 # the state of a serial device
 
 
-def test_serial_device_sets_following_on_the_arguments(
+def test_serial_device_sets_follow_on_the_arguments(
     get_args: Callable[..., Any], serial_port: str
 ) -> None:
     args, _ = get_args("-t", "4", serial_port)
 
-    assert args.following is True
+    assert args.follow is True
