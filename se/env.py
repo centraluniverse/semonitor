@@ -359,7 +359,6 @@ def _is_serial_device(args):
 
 def _validate_serial(parser, args, *, serial_device):
     """Validate the device type against the serial device."""
-    # NB The mode of an RS232 device is not made active here, see Issue #12
     if serial_device:
         args.follow = True
         if args.type not in ["2", "4"]:
@@ -387,24 +386,21 @@ def _validate_mode(parser, args):
         True if the mode is passive.
     """
     if args.master:
-        passive_mode = False
         if args.type != "4":
             parser.error("Master mode only allowed with RS485 serial device")
         if len(args.slaves) < 1:
             parser.error(
                 "At least one slave address must be specified for master mode"
             )
-    else:
-        passive_mode = True
 
     # command mode validation
-    if args.commands:
-        passive_mode = False
-        if len(args.slaves) != 1:
-            parser.error(
-                "Exactly one slave address must be specified for command mode"
-            )
-    return passive_mode
+    if args.commands and len(args.slaves) != 1:
+        parser.error(
+            "Exactly one slave address must be specified for command mode"
+        )
+
+    # an RS232 device is always active, an RS485 device only as a master
+    return not (args.type == "2" or args.master or args.commands)
 
 
 def _log_arguments(args):
