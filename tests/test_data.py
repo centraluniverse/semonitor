@@ -505,7 +505,6 @@ def test_format_long_is_what_parse_long_decodes():
     }
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #37")
 def test_format_value_type_is_what_parse_value_type_decodes():
     packed = se.data.format_value_type(0x1234, 0x0002)
 
@@ -1039,14 +1038,14 @@ def test_parse_param_value_logs_the_param_and_the_value(caplog):
 # The fields are unsigned: the values above the signed range must survive.
 
 
-def test_format_value_type_packs_a_short_then_a_long():
-    assert se.data.format_value_type(0x1234, 0x0002) == (
-        b"\x34\x12\x02\x00\x00\x00"
+def test_format_value_type_packs_a_long_then_a_short():
+    assert se.data.format_value_type(0x00000002, 0x1234) == (
+        b"\x02\x00\x00\x00\x34\x12"
     )
 
 
 def test_format_value_type_packs_the_full_unsigned_range():
-    assert se.data.format_value_type(0xFFFF, 0xFFFFFFFF) == b"\xff" * 6
+    assert se.data.format_value_type(0xFFFFFFFF, 0xFFFF) == b"\xff" * 6
 
 
 def test_format_param_value_packs_the_full_unsigned_range():
