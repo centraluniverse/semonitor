@@ -34,10 +34,12 @@ MASTER_MSG_TIMEOUT = 10
 MASTER_ADDR = 0xFFFFFFFE
 SEQ_FILE_NAME = "seseq.dat"
 SEQ_NUMBER_MAX = 0xFFFF
+MAX_TIME_SKEW = 300
 
 # global variables
 thread_lock = threading.Lock()  # lock to synchronize reads and writes
 master_event = threading.Event()  # event to signal RS485 master release
+inverter_skew = {"seconds": None}  # inverter clock minus ours, None if unknown
 
 
 @dataclasses.dataclass
@@ -57,6 +59,48 @@ def terminate(code=0, msg=b""):
     else:
         logger.error(msg)
     sys.exit(code)
+
+
+def get_inverter_time(msg_data):
+    """
+    Remember how far the inverter's clock is from ours.
+
+    The newest valid timestamp of the inverters and optimizers in the
+    performance data is taken as the inverter's time. Nothing is changed when
+    there is no valid timestamp.
+
+    Args:
+        msg_data: The parsed performance data of a message.
+    """
+    stamps = []
+    try:
+        for kind in ("inverters", "optimizers"):
+            for rec in msg_data.get(kind, {}).values():
+                if rec.get("Date") != "invalid":
+                    stamp = rec["Date"] + " " + rec["Time"]
+                    stamps.append(
+                        time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+                    )
+    except AttributeError, KeyError, ValueError:
+        return
+    if stamps:
+        inverter_skew["seconds"] = max(stamps) - time.time()
+
+
+def check_time_skew():
+    """
+    Log a warning when our clock differs from the inverter's by too much.
+
+    Nothing is logged while the inverter's time is unknown, or while the
+    difference is at most MAX_TIME_SKEW seconds.
+    """
+    skew = inverter_skew["seconds"]
+    if skew is not None and abs(skew) > MAX_TIME_SKEW:
+        logger.warning(
+            "our clock is %d seconds %s the inverter's, check the system time",
+            abs(skew),
+            "behind" if skew > 0 else "ahead of",
+        )
 
 
 def read_data(args, mode, state, files):
@@ -133,6 +177,7 @@ def process_msg(msg, args, mode, state, files):
                     return
             # write performance data to output file
             se.data.write_data(msg_data, files.out)
+            get_inverter_time(msg_data)
         if mode.master_mode:  # send reply
             (reply_function, reply_data) = master_reply(function, state)
             if reply_function:
@@ -159,6 +204,7 @@ def master_reply(function, state):
     ):  # send ack
         return (se.commands.PROT_RESP_ACK, b"")
     if function == se.commands.PROT_CMD_SERVER_GET_GMT:
+        check_time_skew()
         # set time
         return (
             se.commands.PROT_RESP_SERVER_GMT,
