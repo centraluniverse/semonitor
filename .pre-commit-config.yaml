@@ -147,6 +147,19 @@ repos:
         entry: check-toml
         types: [toml]
 
+      - id: mypy
+        name: mypy
+        language: python
+        additional_dependencies:
+          - mypy
+          - pytest
+          - types-paho-mqtt
+          - types-pyserial
+          - types-python-dateutil
+        entry: mypy
+        pass_filenames: false
+        types_or: [python, pyi]
+
       - id: outdated-hook-environments
         name: outdated hook environments
         language: unsupported
