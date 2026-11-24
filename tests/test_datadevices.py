@@ -1350,19 +1350,7 @@ def test_merge_of_a_repeated_device_updates_its_changed_fields(
     ]
 
 
-@pytest.mark.parametrize(
-    "record",
-    [
-        param
-        if rec_type_of(param.values[0]) == 5  # type: ignore[arg-type]  # pytest does not type the values
-        else pytest.param(
-            *param.values,
-            id=param.id,
-            marks=pytest.mark.xfail(strict=True, reason="Issue #44"),
-        )
-        for param in METERS
-    ],
-)
+@pytest.mark.parametrize("record", METERS)
 def test_merge_of_the_same_record_again_is_silent_even_with_nan(
     record: bytes, caplog: pytest.LogCaptureFixture
 ) -> None:
