@@ -8,6 +8,7 @@ import se.commands
 from se.dataparams import *
 from se.datadevices import ParseDevice, merge_update
 import codecs
+from typing import Any, BinaryIO
 
 logger = se.logutils.get_logger(__name__)
 
@@ -15,7 +16,7 @@ logger = se.logutils.get_logger(__name__)
 outSeq = 0
 
 # parse the message data
-def parseData(function, data):
+def parseData(function: int, data: bytes) -> Any:
     if function in [
             se.commands.PROT_RESP_ACK, se.commands.PROT_RESP_NACK, se.commands.PROT_CMD_MISC_GET_VER,
             se.commands.PROT_CMD_MISC_GET_TYPE, se.commands.PROT_CMD_SERVER_GET_GMT,
@@ -23,7 +24,7 @@ def parseData(function, data):
             se.commands.PROT_CMD_POLESTAR_MASTER_GRANT, se.commands.PROT_RESP_POLESTAR_MASTER_GRANT_ACK
     ]:
         # functions with no arguments
-        return ''.join(x.encode('hex') for x in data)
+        return ''.join(x.encode('hex') for x in data)  # type: ignore[attr-defined]  # only python 2 has it
     elif function == se.commands.PROT_CMD_SERVER_POST_DATA:
         return parseDeviceData(data)
     elif function == se.commands.PROT_RESP_POLESTAR_GET_STATUS:
@@ -51,7 +52,7 @@ def parseData(function, data):
         logger.info("Unknown function 0x%04x", function)
     return codecs.encode(data, 'hex').decode('ascii')
 
-def parseEnergyStats(data):
+def parseEnergyStats(data: bytes) -> dict[str, Any]:
     (Eday, Emon, Eyear, Etot, Time1) = struct.unpack("<ffffL", data[0:20])
     return {
         "Eday": Eday,
@@ -61,62 +62,62 @@ def parseEnergyStats(data):
         "Time1": formatDateTime(Time1)
     }
 
-def parseParam(data):
+def parseParam(data: bytes) -> dict[str, Any]:
     param = struct.unpack("<H", data)[0]
     logger.data("param:     %04x", param)
     return {"param": param}
 
-def parseVersion(data):
+def parseVersion(data: bytes) -> dict[str, Any]:
     version = "%04d.%04d" % struct.unpack("<HH", data[0:4])
     logger.data("version:    %s", version)
     return {"version": version}
 
-def formatParam(param):
+def formatParam(param: int) -> bytes:
     return struct.pack("<H", param)
 
-def parseOffsetLength(data):
+def parseOffsetLength(data: bytes) -> dict[str, Any]:
     (offset, length) = struct.unpack("<LL", data[0:8])
     logger.data("offset:   %08x", offset)
     logger.data("length:   %08x", length)
     return {"offset": offset, "length": length, "data": data[8:]}
 
-def parseLong(data):
+def parseLong(data: bytes) -> dict[str, Any]:
     param = struct.unpack("<L", data)[0]
     logger.data("param:     %08x", param)
     return {"param": param}
 
-def formatLong(param):
+def formatLong(param: int) -> bytes:
     return struct.pack("<L", param)
 
-def parseValueType(data):
+def parseValueType(data: bytes) -> dict[str, Any]:
     (value, dataType) = struct.unpack("<LH", data)
     logger.data("value:     %08x", value)
     logger.data("type:      %04x", dataType)
     return {"value": value, "type": dataType}
 
-def formatValueType(value, dataType):
+def formatValueType(value: int, dataType: int) -> bytes:
     return struct.pack("<HL", value, dataType)
 
-def parseParamValue(data):
+def parseParamValue(data: bytes) -> dict[str, Any]:
     (param, value) = struct.unpack("<HL", data)
     logger.data("param:     %04x", param)
     logger.data("value:     %08x", value)
     return {"param": param, "value": value}
 
-def formatParamValue(param, value):
+def formatParamValue(param: int, value: int) -> bytes:
     return struct.pack("<HL", param, value)
 
-def parseTime(data):
+def parseTime(data: bytes) -> dict[str, Any]:
     (timeValue, tzOffset) = struct.unpack("<Ll", data)
     logger.data("time:      %s", time.asctime(time.gmtime(timeValue)))
     logger.data("tz:        UTC%+d", tzOffset / 60 / 60)
     return {"time": timeValue, "tz": tzOffset}
 
-def formatTime(timeValue, tzOffset):
+def formatTime(timeValue: int, tzOffset: int) -> bytes:
     return struct.pack("<Ll", timeValue, tzOffset)
 
 # parse status data
-def parseStatus(data):
+def parseStatus(data: bytes) -> dict[str, Any]:
     #    if len(data) > 0:
     #        status = struct.unpack("<HHHHHHH", data)
     #        logger.data("status", "%d "*len(status) % status)
@@ -126,13 +127,13 @@ def parseStatus(data):
     return {"status": 0}
 
 # parse device data
-def parseDeviceData(data):
+def parseDeviceData(data: bytes) -> dict[str, Any]:
     devHdrLen = 8
-    invDict = {}
-    optDict = {}
-    eventDict = {}
+    invDict: dict[str, Any] = {}
+    optDict: dict[str, Any] = {}
+    eventDict: dict[str, Any] = {}
     # Add a master dictionary, to store anything parsed by ParseDevice, indexed by the `devType`
-    devsDict = {}
+    devsDict: dict[str, Any] = {}
 
     dataPtr = 0
     while dataPtr < len(data):
@@ -190,7 +191,9 @@ def parseDeviceData(data):
 
     return devsDict
 
-def parseEventData(seId, eventItems, devData):
+def parseEventData(
+    seId: str, eventItems: list[str], devData: bytes
+) -> dict[str, Any]:
     # unpack data and map to items
     seEventData = [
         struct.unpack(eventInFmt, devData[:invInFmtLen])[i] for i in eventIdx
@@ -202,14 +205,14 @@ def parseEventData(seId, eventItems, devData):
         seEventData[4] = formatDateTime(seEventData[4])
     return devDataDict(seId, eventItems, seEventData)
 
-def parseInvData(seId, invItems, devData):
+def parseInvData(seId: str, invItems: list[str], devData: bytes) -> dict[str, Any]:
     # unpack data and map to items
     seInvData = [
         struct.unpack(invInFmt, devData[:invInFmtLen])[i] for i in invIdx
     ]
     return devDataDict(seId, invItems, seInvData)
 
-def parseInv3PhData(seId, invItems, devData):
+def parseInv3PhData(seId: str, invItems: list[str], devData: bytes) -> dict[str, Any]:
     # unpack data and map to items
     seInvData = [
         struct.unpack(inv3PhInFmt, devData[:inv3PhInFmtLen])[i]
@@ -217,7 +220,7 @@ def parseInv3PhData(seId, invItems, devData):
     ]
     return devDataDict(seId, invItems, seInvData)
 
-def parseOptData(seId, optItems, devData):
+def parseOptData(seId: str, optItems: list[str], devData: bytes) -> dict[str, Any]:
     # unpack data and map to items
     seOptData = [
         struct.unpack(optInFmt, devData[:optInFmtLen])[i] for i in optIdx
@@ -225,7 +228,7 @@ def parseOptData(seId, optItems, devData):
     seOptData[1] = parseId(seOptData[1])
     return devDataDict(seId, optItems, seOptData)
 
-def parseNewOptData(seId, optItems, devData):
+def parseNewOptData(seId: str, optItems: list[str], devData: bytes) -> dict[str, Any]:
     data = bytearray()
     data.extend(devData)
     (timeStamp, uptime) = struct.unpack("<LH", devData[0:6])
@@ -238,7 +241,7 @@ def parseNewOptData(seId, optItems, devData):
     return devDataDict(seId, optItems,
                        [timeStamp, 0, uptime, vpan, vopt, imod, eday, temp])
 
-def parseS440OptData(seId, optItems, devData):
+def parseS440OptData(seId: str, optItems: list[str], devData: bytes) -> dict[str, Any]:
     data = bytearray()
     data.extend(devData)
     (timeStamp, uptime) = struct.unpack("<LH", devData[0:6])
@@ -253,8 +256,10 @@ def parseS440OptData(seId, optItems, devData):
                        [timeStamp, 0, uptime, vpan, vopt, imod, eday, temp])
 
 # create a dictionary of device data items
-def devDataDict(seId, itemNames, itemValues):
-    devDict = {}
+def devDataDict(
+    seId: str, itemNames: list[str], itemValues: list[Any]
+) -> dict[str, Any]:
+    devDict: dict[str, Any] = {}
     try:
         devDict["Date"] = formatDateStamp(itemValues[0])
         devDict["Time"] = formatTimeStamp(itemValues[0])
@@ -268,7 +273,7 @@ def devDataDict(seId, itemNames, itemValues):
     return devDict
 
 # write device data to output files
-def writeData(msgDict, outFile):
+def writeData(msgDict: dict[str, Any], outFile: BinaryIO | None) -> None:
     global outSeq
     if outFile:
         outSeq += 1
@@ -279,30 +284,32 @@ def writeData(msgDict, outFile):
 
 
 # remove the extra bit that is sometimes set in a device ID and uppercase the letters
-def parseId(seId):
+def parseId(seId: int) -> str:
     return ("%x" % (seId & 0xff7fffff)).upper()
 
 # format a date
-def formatDateStamp(timeStamp):
+def formatDateStamp(timeStamp: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(timeStamp))
 
 # format a time
-def formatTimeStamp(timeStamp):
+def formatTimeStamp(timeStamp: float) -> str:
     return time.strftime("%H:%M:%S", time.localtime(timeStamp))
 
 # format a timestamp using asctime
 # return the hex value if timestamp is invalid
-def formatDateTime(timeStamp):
+def formatDateTime(timeStamp: int) -> str:
     try:
         return time.asctime(time.localtime(timeStamp))
     except ValueError:
-        return ''.join(x.encode('hex') for x in struct.pack("<L", timeStamp))
+        return ''.join(x.encode('hex') for x in struct.pack("<L", timeStamp))  # type: ignore[attr-defined]  # idem
     except Exception as ex:
         logger.info("Invalid timestamp: " + str(timeStamp) + " " + str(ex))
         return "invalid"
 
 # formatted print of device data
-def logDevice(devType, seType, seId, devLen, devData):
+def logDevice(
+    devType: str, seType: int, seId: str, devLen: int, devData: dict[str, Any]
+) -> None:
     logger.data("%s %s type: %04x len: %04x", devType, seId, seType, devLen)
     for k,v in devData.items():
         logger.data("    %s : %s", k, v)

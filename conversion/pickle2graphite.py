@@ -24,17 +24,18 @@ import sys
 import socket
 import struct
 import pickle
+from typing import Any, TextIO
 from common import unwrap_metricsDict
 
 try:
     import syslog
 except ImportError:
     # Allow for the fact that syslog is not (to my knowledge) available on Windows
-    import seWindowsSyslog as syslog
+    import seWindowsSyslog as syslog  # type: ignore[no-redef]  # it stands in for syslog
 
 
 # log a message to syslog
-def log(*args):
+def log(*args: str) -> None:
     message = args[0] + " "
     for arg in args[1:]:
         message += arg.__str__() + " "
@@ -55,7 +56,7 @@ following = False
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "b:fh:p:")
 try:
-    inFile = open(args[0])
+    inFile: TextIO = open(args[0])
 except:
     inFile = sys.stdin
 for opt in opts:
@@ -69,7 +70,7 @@ for opt in opts:
         following = True
 
 
-def getJsonStr(inFile, following):
+def getJsonStr(inFile: TextIO, *, following: bool) -> str:
     jsonStr = inFile.readline()
     if jsonStr == "" and following:
         while jsonStr == "":
@@ -79,13 +80,13 @@ def getJsonStr(inFile, following):
     return jsonStr
 
 
-class Pickle2Graphite(list):
+class Pickle2Graphite(list[tuple[str, tuple[float, str]]]):
     """
     Convert a (json) nested dictionary of dictionaries of metrics into the list of tuples format expected by the
     Graphite (carbon) pickle interface and send them off to carbon's pickle listener port.
     """
 
-    def __init__(self, metricsDict, base):
+    def __init__(self, metricsDict: dict[str, Any], base: str) -> None:
         for baseName, devAttrs in unwrap_metricsDict(metricsDict):
             # convert date and time to Unix time
             try:
@@ -120,7 +121,7 @@ class Pickle2Graphite(list):
                         # It is not a numeric metric
                         pass
 
-    def send(self, graphiteSocket):
+    def send(self, graphiteSocket: socket.socket) -> None:
         # Remove the non list attributes from self, to keep graphite (actually the carbon listener) happy.
         payload = pickle.dumps(list(self))
         header = struct.pack("!L", len(payload))
@@ -136,7 +137,7 @@ if __name__ == "__main__":
     graphiteSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     # NB `port` must be the carbon pickle port, usually 2004 is configured by default.
     graphiteSocket.connect((hostName, port))
-    jsonStr = getJsonStr(inFile, following)
+    jsonStr = getJsonStr(inFile, following=following)
     while jsonStr != "":
         try:
             inDict = json.loads(jsonStr)
@@ -145,5 +146,5 @@ if __name__ == "__main__":
         except ValueError:
             log('WARNING json.loads had a problem with the following jsonStr\n',
                 jsonStr, "\n", "=" * 80, "\n")
-        jsonStr = getJsonStr(inFile, following)
+        jsonStr = getJsonStr(inFile, following=following)
     graphiteSocket.close()

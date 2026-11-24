@@ -22,15 +22,16 @@ import json
 import getopt
 import time
 import sys
+from typing import Any, TextIO
 import paho.mqtt.client as mqtt
 
 # state values
-stateDict = {"inverters": {}, "optimizers": {}}
+stateDict: dict[str, Any] = {"inverters": {}, "optimizers": {}}
 
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "c:u:p:s:t:")
 try:
-    inFile = open(args[0])
+    inFile: TextIO = open(args[0])
 except:
     inFile = sys.stdin
 for opt in opts:

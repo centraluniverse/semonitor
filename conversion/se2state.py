@@ -7,12 +7,13 @@ import json
 import getopt
 import time
 import sys
+from typing import Any, TextIO
 
 initialize = False
 
 # return the sum of the specified attribute of the items in the specified dictionary
 # ignore the stats item
-def sumItems(itemDict, itemAttr):
+def sumItems(itemDict: dict[str, Any], itemAttr: str) -> float:
     itemSum = 0
     for item in itemDict.keys():
         if item != "stats":
@@ -21,13 +22,13 @@ def sumItems(itemDict, itemAttr):
 
 # return the average of the specified attribute of the items in the specified dictionary
 # ignore the stats item
-def avgItems(itemDict, itemAttr):
+def avgItems(itemDict: dict[str, Any], itemAttr: str) -> float:
     try:
         return sumItems(itemDict, itemAttr)/(len(itemDict) - 1)
     except ZeroDivisionError:
         return 0
 
-def writeState(stateDict, outFileName):
+def writeState(stateDict: dict[str, Any], outFileName: str) -> None:
     # update the state file
     with open(outFileName, "w") as outFile:
         json.dump(stateDict, outFile)
@@ -35,7 +36,7 @@ def writeState(stateDict, outFileName):
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "i:o:")
 try:
-    inFile = open(args[0])
+    inFile: TextIO = open(args[0])
 except:
     inFile = sys.stdin
 for opt in opts:
@@ -48,7 +49,7 @@ for opt in opts:
 # initialize the state dictionary
 if initialize:
     # zero the statistics
-    stateDict = {"inverters":
+    stateDict: dict[str, Any] = {"inverters":
                     {"stats": {"Vac": 0.0, "Pac":0.0, "Eac":0.0, "Eday": 0.0, "Etot": 0.0, "Temp": 0.0}},
                 "optimizers":
                     {"stats": {"Temp": 0.0}}}

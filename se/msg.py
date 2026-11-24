@@ -7,6 +7,11 @@ import datetime
 import se.logutils
 import binascii
 from builtins import bytes
+from typing import TYPE_CHECKING, Any, BinaryIO
+
+if TYPE_CHECKING:
+    from se.env import RunMode
+    from se.files import DataFile
 
 logger = se.logutils.get_logger(__name__)
 
@@ -23,7 +28,12 @@ dataInSeq = 0
 dataOutSeq = 0
 
 # return the next message
-def readMsg(inFile, recFile, mode, state):
+def readMsg(
+    inFile: DataFile,
+    recFile: BinaryIO | None,
+    mode: RunMode,
+    state: dict[str, Any],
+) -> tuple[bytes, bool]:
     se.logutils.setState(state, "passiveMode", mode.passiveMode)
     se.logutils.setState(state, "serialType", mode.serialType)
     global dataInSeq
@@ -57,7 +67,13 @@ def readMsg(inFile, recFile, mode, state):
     return (msg, eof)
 
 # return the specified number of bytes
-def readBytes(inFile, recFile, length, mode, state):
+def readBytes(
+    inFile: DataFile,
+    recFile: BinaryIO | None,
+    length: int,
+    mode: RunMode,
+    state: dict[str, Any],
+) -> bytes:
     se.logutils.setState(state, "readLength", length)
     try:
         inBuf = bytes(inFile.read(length))
@@ -76,7 +92,7 @@ def readBytes(inFile, recFile, length, mode, state):
         return b""
 
 # parse a message
-def parseMsg(msg):
+def parseMsg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     if len(msg) < msgHdrLen + checksumLen:  # throw out messages that are too short
         logger.data("Threw out a message that was too short")
         return (0, 0, 0, 0, b"")
@@ -85,7 +101,7 @@ def parseMsg(msg):
         return (msgSeq, fromAddr, toAddr, function, data)
 
 # parse the header and validate the message
-def validateMsg(msg):
+def validateMsg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     # message must be at least a header and checksum
     if len(msg) < msgHdrLen + checksumLen:
         logger.error("Message too short")
@@ -126,7 +142,9 @@ def validateMsg(msg):
     return (msgSeq, fromAddr, toAddr, function, data)
 
 # format a message
-def formatMsg(msgSeq, fromAddr, toAddr, function, data=b""):
+def formatMsg(
+    msgSeq: int, fromAddr: int, toAddr: int, function: int, data: bytes = b""
+) -> bytearray:
     checksum = calcCrc(bytearray(struct.pack(">HLLH", msgSeq, fromAddr, toAddr, function)) + data)
     msg = bytearray(struct.pack("<HHHLLH", len(data), ~len(data) & 0xffff, msgSeq,
                       fromAddr, toAddr, function) + data + struct.pack("<H", checksum))
@@ -134,7 +152,9 @@ def formatMsg(msgSeq, fromAddr, toAddr, function, data=b""):
     return msg
 
 # send a message
-def sendMsg(dataFile, msg, recFile):
+def sendMsg(
+    dataFile: DataFile, msg: bytes | bytearray, recFile: BinaryIO | None
+) -> None:
     global dataOutSeq
     dataOutSeq += 1
     logger.message("<--", dataOutSeq, magic + msg, dataFile.name)
@@ -143,7 +163,7 @@ def sendMsg(dataFile, msg, recFile):
     recordMsg(magic + msg, recFile)
 
 # write a message to the record file
-def recordMsg(msg, recFile):
+def recordMsg(msg: bytes | bytearray, recFile: BinaryIO | None) -> None:
     if recFile:
         recFile.write(msg)
         recFile.flush()
@@ -187,7 +207,7 @@ crcTable = [
     0x4100, 0x81c1, 0x8081, 0x4040
 ]
 
-def calcCrc(data):
+def calcCrc(data: bytes | bytearray) -> int:
     crc = 0x5a5a  # initial value
     for d in data:
         crc = crcTable[(crc ^ d) & 0xff] ^ (crc >> 8)
@@ -195,7 +215,9 @@ def calcCrc(data):
 
 
 # print a formatted message header
-def logMsgHdr(dataLen, dataLenInv, msgSeq, fromAddr, toAddr, function):
+def logMsgHdr(
+    dataLen: int, dataLenInv: int, msgSeq: int, fromAddr: int, toAddr: int, function: int
+) -> None:
     logger.data("dataLen:    %04x", dataLen)
     logger.data("dataLenInv: %04x", dataLenInv)
     logger.data("sequence:   %04x", msgSeq)

@@ -5,13 +5,14 @@
 import json
 import argparse
 import csv
+from typing import NoReturn
 
 from common import unwrap_metricsDict
 
 
 if __name__ == "__main__":
 
-    def deprecated(s):
+    def deprecated(s: str) -> NoReturn:
         raise argparse.ArgumentTypeError("Deprecated option.")
 
     parser = argparse.ArgumentParser(

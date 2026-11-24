@@ -12,6 +12,10 @@ For testing purposes on Windows, just start the Tiny Python Syslog server in ano
 import logging
 import logging.handlers
 import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from io import TextIOWrapper
 
 class TimedRotatingFileHandlerUmasked(
         logging.handlers.TimedRotatingFileHandler):
@@ -28,7 +32,7 @@ class TimedRotatingFileHandlerUmasked(
     http://stackoverflow.com/questions/1407474/does-python-logging-handlers-rotatingfilehandler-allow-creation-of-a-group-writa
     """
 
-    def _open(self):
+    def _open(self) -> TextIOWrapper:  # type: ignore[return]  # nothing on an error
         prevUmask = os.umask(0o002)
         try:
             rtv = super(TimedRotatingFileHandlerUmasked, self)._open()

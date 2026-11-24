@@ -7,17 +7,18 @@ import getopt
 import time
 import sys
 import socket
+from typing import TextIO
 from common import unwrap_metricsDict
 
 try:
     import syslog
 except ImportError:
     # Allow for the fact that syslog is not (to my knowledge) available on Windows
-    import seWindowsSyslog as syslog
+    import seWindowsSyslog as syslog  # type: ignore[no-redef]  # it stands in for syslog
 
 
 # log a message to syslog
-def log(*args):
+def log(*args: str) -> None:
     message = args[0] + " "
     for arg in args[1:]:
         message += arg.__str__() + " "
@@ -36,7 +37,7 @@ delay = .1
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "b:h:p:")
 try:
-    inFile = open(args[0])
+    inFile: TextIO = open(args[0])
 except:
     inFile = sys.stdin
 for opt in opts:
@@ -82,7 +83,7 @@ if __name__ == "__main__":
                                 base, baseName, devAttr)
                             metric = "{} {} {}\n".format(
                                 fullName, str(devAttrs[devAttr]), timeStamp)
-                            graphiteSocket.send(metric)
+                            graphiteSocket.send(metric)  # type: ignore[arg-type]  # python 3 needs bytes
                             time.sleep(delay)
                     except ValueError:
                         # It's not a numeric metric, ignore it

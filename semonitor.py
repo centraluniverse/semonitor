@@ -13,6 +13,13 @@ import se.msg
 import se.data
 import se.commands
 from builtins import bytes
+from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn
+
+if TYPE_CHECKING:
+    import argparse
+
+    from se.env import RunMode
+    from se.files import DataFile
 
 logger = se.logutils.get_logger(__name__)
 
@@ -30,7 +37,7 @@ threadLock = threading.Lock()  # lock to synchronize reads and writes
 masterEvent = threading.Event()  # event to signal RS485 master release
 
 # program termination
-def terminate(code=0, msg=b""):
+def terminate(code: int = 0, msg: str | bytes = b"") -> NoReturn:
     if code == 0:
         logger.info(msg)
     else:
@@ -38,7 +45,14 @@ def terminate(code=0, msg=b""):
     sys.exit(code)
 
 # process the input data
-def readData(args, mode, state, dataFile, recFile, outFile):
+def readData(
+    args: argparse.Namespace,
+    mode: RunMode,
+    state: dict[str, Any],
+    dataFile: DataFile,
+    recFile: BinaryIO | None,
+    outFile: BinaryIO | None,
+) -> None:
     eof = False
     if mode.passiveMode:
         # skip data until the start of the first complete message
@@ -64,7 +78,15 @@ def readData(args, mode, state, dataFile, recFile, outFile):
     return
 
 # process a received message
-def processMsg(msg, args, mode, state, dataFile, recFile, outFile):
+def processMsg(
+    msg: bytes,
+    args: argparse.Namespace,
+    mode: RunMode,
+    state: dict[str, Any],
+    dataFile: DataFile,
+    recFile: BinaryIO | None,
+    outFile: BinaryIO | None,
+) -> None:
     # parse the message
     (msgSeq, fromAddr, toAddr, function, data) = se.msg.parseMsg(msg)
     if function == 0:
@@ -78,7 +100,7 @@ def processMsg(msg, args, mode, state, dataFile, recFile, outFile):
             # write performance data to output file
             se.data.writeData(msgData, outFile)
         if mode.masterMode:  # send reply
-            replyFunction = b""
+            replyFunction = 0
             if function == se.commands.PROT_CMD_SERVER_POST_DATA:  # performance data
                 # send ack
                 replyFunction = se.commands.PROT_RESP_ACK
@@ -96,11 +118,16 @@ def processMsg(msg, args, mode, state, dataFile, recFile, outFile):
                 masterEvent.set()
                 se.logutils.setState(state, "masterEvent", masterEvent.is_set())
             if replyFunction:
-                msg = se.msg.formatMsg(msgSeq, toAddr, fromAddr, replyFunction, replyData)
-                se.msg.sendMsg(dataFile, msg, recFile)
+                reply = se.msg.formatMsg(msgSeq, toAddr, fromAddr, replyFunction, replyData)
+                se.msg.sendMsg(dataFile, reply, recFile)
 
 # RS485 master commands thread
-def masterCommands(state, dataFile, recFile, slaveAddrs):
+def masterCommands(
+    state: dict[str, Any],
+    dataFile: DataFile,
+    recFile: BinaryIO | None,
+    slaveAddrs: list[str],
+) -> None:
     se.logutils.setState(state, "masterThread", True)
     while True:
         for slaveAddr in slaveAddrs:
@@ -109,7 +136,12 @@ def masterCommands(state, dataFile, recFile, slaveAddrs):
     se.logutils.setState(state, "masterThread", False)
 
 # send RS485 master grant command and wait for an ACK
-def masterGrant(state, dataFile, recFile, slaveAddr):
+def masterGrant(
+    state: dict[str, Any],
+    dataFile: DataFile,
+    recFile: BinaryIO | None,
+    slaveAddr: str,
+) -> None:
     with threadLock:
         se.logutils.setState(state, "threadLock", True)
         # grant control of the bus to the slave
@@ -118,7 +150,7 @@ def masterGrant(state, dataFile, recFile, slaveAddr):
                           se.commands.PROT_CMD_POLESTAR_MASTER_GRANT), recFile)
         se.logutils.setState(state, "threadLock", False)
 
-    def masterTimerExpire():
+    def masterTimerExpire() -> None:
         logger.debug("RS485 master ack timeout")
         masterEvent.set()
         se.logutils.setState(state, "masterEvent", masterEvent.is_set())
@@ -138,7 +170,14 @@ def masterGrant(state, dataFile, recFile, slaveAddr):
     se.logutils.setState(state, "masterTimer", False)
 
 # perform the specified commands
-def doCommands(args, mode, state, dataFile, recFile, outFile):
+def doCommands(
+    args: argparse.Namespace,
+    mode: RunMode,
+    state: dict[str, Any],
+    dataFile: DataFile,
+    recFile: BinaryIO | None,
+    outFile: BinaryIO | None,
+) -> None:
     for command in args.commands:
         # format the command parameters
         function = int(command[0], 16)
@@ -167,7 +206,7 @@ def doCommands(args, mode, state, dataFile, recFile, outFile):
         time.sleep(COMMAND_DELAY)
 
 # start RS485 master thread
-def startMaster(args):
+def startMaster(args: tuple[Any, ...]) -> None:
     # start a thread to send RS485 master commands
     masterThread = threading.Thread(
         name=MASTER_THREAD_NAME, target=masterCommands, args=args)
@@ -176,7 +215,7 @@ def startMaster(args):
     logger.info("starting %s", MASTER_THREAD_NAME)
 
 # wait until keyboard interrupt
-def block(state):
+def block(state: dict[str, Any]) -> None:
     try:
         while True:
             time.sleep(1)
@@ -184,7 +223,7 @@ def block(state):
         se.logutils.dumpState(state)
 
 # get next sequence number
-def nextSeq():
+def nextSeq() -> int:
     try:
         with open(SEQ_FILE_NAME) as seqFile:
             seq = int(seqFile.read().rstrip("\n"))
@@ -200,7 +239,7 @@ def nextSeq():
 
 if __name__ == "__main__":
     # create the state variables with timestamps
-    state = {}
+    state: dict[str, Any] = {}
     se.logutils.setState(state, "readThread", False)
     se.logutils.setState(state, "masterThread", False)
     se.logutils.setState(state, "masterTimer", False)
@@ -213,9 +252,9 @@ if __name__ == "__main__":
     # open the specified data source
     logger.info("opening %s", args.datasource)
     if mode.serialDevice:
-        dataFile =  se.files.openSerial(args.datasource, args.baudrate)
+        dataFile: DataFile = se.files.openSerial(args.datasource, args.baudrate)
     else:
-        dataFile =  se.files.openInFile(args.datasource)
+        dataFile = se.files.openInFile(args.datasource)
 
     # open the output files
     recFile = se.files.openOutFile(args.record, "ab" if args.append else "wb")

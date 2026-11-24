@@ -4,10 +4,11 @@
 
 import json
 import sys
+from typing import TextIO
 
 # get program arguments and options
 try:
-    inFile = open(sys.argv[1])
+    inFile: TextIO = open(sys.argv[1])
 except:
     inFile = sys.stdin
 

@@ -4,7 +4,7 @@ import sys
 import serial.tools.list_ports
 import re
 import argparse
-from collections import namedtuple
+from typing import NamedTuple, NoReturn
 import logging
 import logging.handlers
 import se.logutils
@@ -12,33 +12,33 @@ import se.logutils
 logger = logging.getLogger(__name__)
 
 # run environment that is derived from the arguments that defines how the program will behave
-RunMode = namedtuple("RunMode", ("serialDevice",  # boolean
-                                 "serialType",    # serial device type: "2" or "4"
-                                 "passiveMode",   # boolean
-                                 "masterMode",    # boolean
-                                 "following",     # boolean
-                                 ))
+class RunMode(NamedTuple):
+    serialDevice: bool
+    serialType: str | None  # serial device type: "2" or "4"
+    passiveMode: bool
+    masterMode: bool
+    following: bool
 
 # argument parser class
 class SeArgumentParser(argparse.ArgumentParser):
-    def error(self, message):
+    def error(self, message: str) -> NoReturn:
         self.print_usage()
         sys.stderr.write(message+"\n")
         sys.exit(2)
 
 # get arguments from the command line and validate them
-def getArgs():
+def getArgs() -> tuple[argparse.Namespace, RunMode]:
 
     # argument validation functions
-    def validated_commands(command_str):
-        commands = []
+    def validated_commands(command_str: str) -> list[list[str]]:
+        commands: list[list[str]] = []
         for c in command_str.split("/"):
             if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
                 raise argparse.ArgumentTypeError("Invalid command: {}".format(c))
             commands.append(c.split(","))
         return commands
 
-    def validated_slaves(slave_str):
+    def validated_slaves(slave_str: str) -> list[str]:
         slaves = []
         for s in slave_str.split(","):
             if not re.match(r"^[0-9a-fA-F]+$", s):
@@ -68,6 +68,7 @@ def getArgs():
     stream_formatter = logging.Formatter("%(message)s")
     file_formatter = logging.Formatter("%(asctime)s %(message)s", datefmt="%b %d %H:%M:%S")
 
+    handler: logging.Handler
     if args.logfile == "syslog":
         handler = logging.handlers.SysLogHandler(address="/dev/log")
         handler.setFormatter(stream_formatter)

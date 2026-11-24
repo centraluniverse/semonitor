@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-import influxdb
+import influxdb  # type: ignore[import,unused-ignore]  # it has no type hints
 from dateutil import tz
 from math import isnan
 
@@ -58,7 +58,7 @@ class Se2Influx:
     ) -> None:
 
         self.influx_params = influx_params
-        self.log_path = log_path
+        self.log_path = log_path or ""
         self.max_log_size = max_log_size
         self.stat_timer_secs = stat_timer_secs
 
@@ -66,8 +66,8 @@ class Se2Influx:
         if self.local_tz is None:
             sys.exit(f"Time-zone not found: {local_tz}")
 
-        self.writer_queue = queue.Queue(maxsize=queue_size)
-        self.logger_queue = queue.Queue(maxsize=queue_size)
+        self.writer_queue: queue.Queue[str] = queue.Queue(maxsize=queue_size)
+        self.logger_queue: queue.Queue[str] = queue.Queue(maxsize=queue_size)
         self.shutdown = threading.Event()
 
     def run(self) -> None:

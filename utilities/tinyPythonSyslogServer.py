@@ -17,7 +17,7 @@ HOST, PORT = "0.0.0.0", 514
 #
 
 import logging
-import SocketServer
+import SocketServer  # type: ignore[import-not-found]  # its python 2 name
 import os.path
 
 if not os.path.isdir(LOG_DIR):
@@ -31,8 +31,8 @@ logging.basicConfig(
     filemode='a')
 
 
-class SyslogUDPHandler(SocketServer.BaseRequestHandler):
-    def handle(self):
+class SyslogUDPHandler(SocketServer.BaseRequestHandler):  # type: ignore[misc]  # idem
+    def handle(self) -> None:
         data = bytes.decode(self.request[0].strip())
         socket = self.request[1]
         print("%s : " % self.client_address[0], str(data))

@@ -1,4 +1,12 @@
-def unwrap_metricsDict(mydict):
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+def unwrap_metricsDict(
+    mydict: dict[str, Any],
+) -> Iterator[tuple[str, dict[str, Any]]]:
     """
     An iterator/generator function to "flatten" (aka unwrap) the attributes stored in the parsed device dictionaries,
     after they have been wrapped in the device type and device id identifiers. The inverse (sort of) to the
@@ -13,7 +21,7 @@ def unwrap_metricsDict(mydict):
     :return: A Graphite-style structured name for the device instance, and a {name: value} dictionary of its attributes.
     """
 
-    def nice(k):
+    def nice(k: object) -> str:
         # Remove characters which give Graphite or open (a file) problems.
         # Also remove an extra level of naming (devices) that I don't really need anymore.
         # TODO: tidy up and delete the removal of "devices" when testing is

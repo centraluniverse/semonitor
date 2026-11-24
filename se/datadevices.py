@@ -32,6 +32,10 @@ import struct
 import time
 import binascii
 import logging
+from typing import TYPE_CHECKING, Any, Self, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +44,7 @@ sp = "\n\t\t\t\t\t\t: "
 # Create a "utility" constant, to use later to make code less verbose
 nan = float('nan')
 
-class ParseDevice(dict):
+class ParseDevice(dict[str, Any]):
     """
     ParseDevice itself can only perform a very basic parse of a block of seData from a pcap file. Its main purposes
     are:
@@ -62,7 +66,7 @@ class ParseDevice(dict):
     # Each field definition is (also) a list, with 6 members, namely
     # [paramLen, paramInFmt, paramName, outFormatFn (can be None), out (to CSV) True or False, comment]
 
-    defn = [
+    defn: Sequence[list[Any]] = [
         # The following standard device header fields are automatically parsed for all device types.
         # These items do *not* need to be defined!
         # [2, 'H', 'seType', lambda hex: '{:#06x}'.format(hex), False, "Identifies the type of this SolarEdge data block],
@@ -84,16 +88,16 @@ class ParseDevice(dict):
     # (within the subclass that needs it) than to develop a completely new "syntax" for describing derivations!
     # see the codeDerivations method in the subclasses of ParseDevice for examples.
 
-    _derivn = [
+    _derivn: list[list[Any]] = [
         # [paramName, paramDefault, out (to CSV) True or False, comment]
     ]
 
     # HYPOTHESES, optional, list of (valid Python) expressions which I expect to be always true.
     # Useful for generating debug alerts in the event of "new" unexpected values appearing in data items.
     # See ParseDevice_0x0030 for an example.
-    _hypotheses = []
+    _hypotheses: list[str] = []
 
-    def __new__(cls, data, explorer=False):
+    def __new__(cls, data: bytes, explorer: bool = False) -> Self:
         # Some fancy footwork so that I can always start to create a ParseDevice, but actually get a subclass which is
         # appropriate for the seType encountered in the data block (provided a subclass specific to the seType has been
         # defined, of course).
@@ -111,7 +115,7 @@ class ParseDevice(dict):
         # or just return a bare minimum instance of a dictionary (explorer=False).
         if explorer:
             # return a special ParseDevice which tries almost every field parsing it knows about
-            return ParseDevice_Explorer(data)
+            return cast("Self", ParseDevice_Explorer(data))
         else:
             # return an instance of a basic dictionary (the base class for ParseDevice itself)
             newInstance = super(ParseDevice, cls).__new__(cls)
@@ -132,12 +136,12 @@ class ParseDevice(dict):
             return newInstance
 
     @staticmethod
-    def parseId(seId):
+    def parseId(seId: int) -> str:
         return ("%x" % (seId & 0xff7fffff)).upper()
 
     # format a date
     @staticmethod
-    def formatDateStamp(timeStamp):
+    def formatDateStamp(timeStamp: float) -> str:
         try:
             return time.strftime("%Y-%m-%d", time.localtime(timeStamp))
         except Exception as ex:
@@ -146,7 +150,7 @@ class ParseDevice(dict):
 
     # format a time
     @staticmethod
-    def formatTimeStamp(timeStamp):
+    def formatTimeStamp(timeStamp: float) -> str:
         try:
             return time.strftime("%H:%M:%S", time.localtime(timeStamp))
         except Exception as ex:
@@ -155,7 +159,7 @@ class ParseDevice(dict):
 
     # format a hex entry as a readable string
     @staticmethod
-    def hexData(data):
+    def hexData(data: bytes) -> str:
         """
         Convert a string of bytes into a nicely formatted string of the hex representation of each byte.
 
@@ -164,7 +168,7 @@ class ParseDevice(dict):
         """
         lineSize = 16
 
-        def hexLine(data):
+        def hexLine(data: bytes) -> str:
             return ' '.join("{:02x}".format(x) for x in data)
 
         hexLines = []
@@ -178,7 +182,7 @@ class ParseDevice(dict):
         return ' | '.join(hexLines)
 
     @staticmethod
-    def unhexData(hexData):
+    def unhexData(hexData: str) -> bytes:
         """
         Convert a hex representation into a string of bytes, i.e. the inverse of hexData.
 
@@ -187,13 +191,13 @@ class ParseDevice(dict):
         """
         return binascii.unhexlify(hexData.replace("|", "").replace(" ", ""))
 
-    def __init__(self, data, explorer=False):
+    def __init__(self, data: bytes, explorer: bool = False) -> None:
         self.parseDevTable(data)
         self.setDerivationDefaults()
         self.codeDerivations()
         self.checkHypotheses()
 
-    def parseDevTable(self, data):
+    def parseDevTable(self, data: bytes) -> None:
 
         dataPtr = 0
         devHdrLen = 8
@@ -223,7 +227,7 @@ class ParseDevice(dict):
                 format(self.defnLen, devLen))
         elif self.defnLen < devLen:
             # By default, convert any remaining undefined bytes to their representation as a hexadecimal string.
-            self.defn.append(
+            cast("list[list[Any]]", self.defn).append(
                 [
                     devLen - self.defnLen,
                     "hex",
@@ -280,15 +284,15 @@ class ParseDevice(dict):
             dataPtr += paramLen
         return
 
-    def setDerivationDefaults(self):
+    def setDerivationDefaults(self) -> None:
         for paramName, paramDefault, out, comment in self._derivn:
             self[paramName] = eval(paramDefault)
 
-    def codeDerivations(self):
+    def codeDerivations(self) -> None:
         # Subclasses should override this if they want to calculate any derivations.
         pass
 
-    def checkHypotheses(self):
+    def checkHypotheses(self) -> None:
         for hypothesis in self._hypotheses:
             if not eval(hypothesis):
                 msg = [
@@ -297,7 +301,7 @@ class ParseDevice(dict):
                 ]
                 logging.warn(" ".join(msg))
 
-    def wrap_in_ids(self):
+    def wrap_in_ids(self) -> dict[str, Any]:
         """
         "Wrap" the dictionary of parsed data items inside a "dictionary of dictionary" structure (like invDict etc)
         based on the device type and device id(s), to uniquely identify each device instance. The standard
@@ -314,7 +318,7 @@ class ParseDevice(dict):
         return {self.devType: {self._seId: self}}
 
     @classmethod
-    def itemNames(cls):
+    def itemNames(cls) -> list[str]:
         # Extract some item name and definition length information that se2csv needs
 
         # devItemNames = ["seType", "seId", "devLen", "devType"] These are
@@ -341,13 +345,13 @@ class ParseDevice(dict):
         return devItemNames
 
     @property
-    def defnLen(self):
+    def defnLen(self) -> int:
         return sum([
             itemLen for itemLen, fmt, name, outFmt, out, comment in self.defn
         ])
 
     @classmethod
-    def itemDefs(cls):
+    def itemDefs(cls) -> str:
         """
         Produce a pretty report on the item definitions parsed by this class, and its subclasses.
 
@@ -383,7 +387,7 @@ class ParseDevice(dict):
         return "\n".join(msg)
 
 class ParseDevice_0x0030(ParseDevice):
-    def __new__(cls, data):
+    def __new__(cls, data: bytes) -> Self:
         # Create a bare minimum instance of a dictionary. ALL subclasses of ParseDevice MUST do this.
         # NB This step is essential, because otherwise, when this subclass was instantiated / created, it would call
         # the __new__ method of ParseDevice itself, which would redirect the creation to this subclass, and so on until
@@ -395,7 +399,7 @@ class ParseDevice_0x0030(ParseDevice):
     _dev = 0x0030
     _devName = 'batteries'
     devType = '{}_{:#06x}'.format(_devName, _dev)
-    defn = [
+    defn: Sequence[list[Any]] = [
         # device specific fields
         #  [paramLen, paramInFmt, paramName, outFormatFn (can be None), out (to CSV or Graphite) True or False, comment]
         [
@@ -483,14 +487,14 @@ class ParseDevice_0x0030(ParseDevice):
         ],
     ]
 
-    _hypotheses = [
+    _hypotheses: list[str] = [
         "abs(self['AlwaysZero_40_float']) < 10**25",
         "abs(self['AlwaysZero_48_float']) < 10**25",
         "abs(self['AlwaysZero_66_float']) < 10**25",
         "abs(self['AlwaysZero_70_float']) < 10**25",
     ]
 
-    def wrap_in_ids(self):
+    def wrap_in_ids(self) -> dict[str, Any]:
         """
         "Wrap" the dictionary of parsed data items inside a "dictionary of dictionary" structure (like invDict etc)
         based on the device type and device id(s), to uniquely identify each device instance. The standard
@@ -507,7 +511,7 @@ class ParseDevice_0x0030(ParseDevice):
         return {self.devType: {self._seId: {self["batteryId"]: self}}}
 
 class ParseDevice_0x0022(ParseDevice):
-    def __new__(cls, data):
+    def __new__(cls, data: bytes) -> Self:
         # Create a bare minimum instance of a dictionary.
         # NB This step is essential, because otherwise, when this subclass was instantiated / created, it would call
         # the __new__ method of ParseDevice itself, which would redirect the creation to this subclass, and so on until
@@ -517,7 +521,7 @@ class ParseDevice_0x0022(ParseDevice):
     _dev = 0x0022
     _devName = 'meters'
     devType = '{}_{:#06x}'.format(_devName, _dev)
-    defn = [
+    defn: Sequence[list[Any]] = [
         # device specific fields
         #  [paramLen, paramInFmt, paramName, outFormatFn (can be None), out (to CSV or Graphite) True or False, comment]
         [
@@ -736,21 +740,21 @@ class ParseDevice_0x0022(ParseDevice):
         ],
     ]
 
-    _derivn = [
+    _derivn: list[list[Any]] = [
         # [paramName, paramDefault, out (to CSV) True or False, comment]
     ]
 
-    _hypotheses = [
+    _hypotheses: list[str] = [
         "self['AlwaysZero_off10_int2'] == 0",
         "self['AlwaysZero_off18_int2'] == 0",
         "self['AlwaysZero_off26_int2'] == 0",
         "self['AlwaysZero_off34_int2'] == 0",
     ]
 
-    def __init__(self, data, explorer=False):
+    def __init__(self, data: bytes, explorer: bool = False) -> None:
         super(ParseDevice_0x0022, self).__init__(data)
 
-    def codeDerivations(self):
+    def codeDerivations(self) -> None:
         # Filter out some sporadic 'NaN'-like values which appear in P2X.  The hex value is the BIG endian version
         # of a Python NaN. Read as LITTLE endian it becomes "-3.2... 10^38" which is unlikely to be meant as a real value!
         # Most of these are filtered out later, but occasionally if the interval is short one slips through anyway.
@@ -758,7 +762,7 @@ class ParseDevice_0x0022(ParseDevice):
         if self['P2X'] < -3 * 10**38:
             self["P2X"] = nan
 
-    def wrap_in_ids(self):
+    def wrap_in_ids(self) -> dict[str, Any]:
         """
         "Wrap" the dictionary of parsed data items inside a "dictionary of dictionary" structure (like invDict etc)
         based on the device type and device id(s), to uniquely identify each device instance. The standard
@@ -803,7 +807,7 @@ class ParseDevice_Explorer(ParseDevice):
     ParseDevice tailored to those items should be constructed.
     """
 
-    def __new__(cls, data):
+    def __new__(cls, data: bytes) -> Self:
         # Create a bare minimum instance of a dictionary.
         # NB This step is essential, because otherwise, when this subclass was instantiated / created, it would call
         # the __new__ method of ParseDevice itself, which would redirect the creation to this subclass, and so on until
@@ -813,11 +817,11 @@ class ParseDevice_Explorer(ParseDevice):
     _dev = 0xffff  # dummy value since ParseDevice_Explorer will "parse" any seType (albeit overly enthusiastically!)
     _devName = 'explore'
     devType = '{}_{:#06x}'.format(_devName, _dev)
-    defn = []
-    _itemNames = ["seType", "seId", "devLen", "devType"]
+    defn: Sequence[list[Any]] = []
+    _itemNames: list[str] = ["seType", "seId", "devLen", "devType"]
     _defnLen = 0
 
-    def parseDevTable(self, data):
+    def parseDevTable(self, data: bytes) -> None:
         """
         Parse the data block in as many ways as possible.
 
@@ -866,7 +870,7 @@ class ParseDevice_Explorer(ParseDevice):
             self.parseAtOffset(data[dataPtr:], offset, devLen)
         return
 
-    def parseAtOffset(self, data, offset, devlen):
+    def parseAtOffset(self, data: bytes, offset: int, devlen: int) -> None:
         """
         Parses (up to) 4 bytes of data, beginning at offset, as many ways as it can.
 
@@ -927,17 +931,17 @@ class ParseDevice_Explorer(ParseDevice):
             self._itemNames.append("Time_offset{:03}".format(offset))
 
     @classmethod
-    def itemNames(cls):
+    def itemNames(cls) -> list[str]:
         # Warning. If ParseDevice_Explorer is used on more than 1 seType data block in a single run, this will *NOT*
         # return sensible values!
         return cls._itemNames
 
     @property
-    def defnLen(self):
+    def defnLen(self) -> int:
         return self._defnLen
 
     @classmethod
-    def itemDefs(cls):
+    def itemDefs(cls) -> str:
         msg = [
             "\n\n{} / {} parses data blocks with any unrecognized seType.\n{}".format(
                 cls.__name__, cls.devType, "=" * 80
@@ -951,7 +955,7 @@ a step towards deciphering a new se_type block, and creating a more sensible par
         ]
         return '\n'.join(msg)
 
-def merge_update(dict1, dict2):
+def merge_update(dict1: dict[str, Any], dict2: dict[str, Any]) -> None:
     """
     A recursive function which updates a master nested dictionary (dict1) with **only the new** elements of a
     smaller contributor nested dictionary (dict2).

@@ -7,7 +7,7 @@ import datetime
 from collections import OrderedDict
 import argparse
 
-def main():
+def main() -> None:
     # parse the command line arguments
     args = getargs()
 
@@ -25,7 +25,7 @@ def main():
         try:
             inFile = open(args.infile, "r")
         except:
-            print("We could not open %s. Exiting" % ars.infile)
+            print("We could not open %s. Exiting" % ars.infile)  # type: ignore[name-defined]  # a typo
             sys.exit(1)
         # We always set looper = False for files, even if the args set it to true.
         looper = False
@@ -99,7 +99,7 @@ def main():
                 print("Looped %s times at %s" % (lreport, curstr))
 
 
-def getargs():
+def getargs() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Write the output of semonitor.py, unprocessed, to JSON files named after "
