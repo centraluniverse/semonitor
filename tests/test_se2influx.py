@@ -756,7 +756,6 @@ def test_the_archive_is_named_after_the_log_with_the_time_before_the_extension(
 
 
 @pytest.mark.usefixtures("fixed_now")
-@pytest.mark.xfail(strict=True, reason="Issue #28")
 def test_a_dot_in_the_directory_is_not_taken_for_an_extension(
     make: Callable[..., Any], workdir: Path
 ) -> None:
