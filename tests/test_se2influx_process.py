@@ -132,7 +132,6 @@ def test_every_option_can_be_given(parse: Callable[..., Any]) -> None:
         ("--max_log_size", "max_log_size", 2048),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="Issue #27")
 def test_numeric_options_are_numbers(
     parse: Callable[..., Any], option: str, attribute: str, value: int
 ) -> None:
