@@ -185,7 +185,6 @@ def test_unknown_options_are_refused(getargs: Callable[..., Any]) -> None:
 # --- files that are written --------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_each_line_of_a_file_is_appended_to_the_hourly_file(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -199,7 +198,6 @@ def test_each_line_of_a_file_is_appended_to_the_hourly_file(
     )
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_lines_are_stripped_and_blank_lines_are_not_stored(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -213,7 +211,6 @@ def test_lines_are_stripped_and_blank_lines_are_not_stored(
     )
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_stdin_is_the_default_input(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -226,7 +223,6 @@ def test_stdin_is_the_default_input(
     ).read_text() == '{"a": 1}\n'
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_existing_files_are_extended_and_not_overwritten(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -239,7 +235,6 @@ def test_existing_files_are_extended_and_not_overwritten(
     assert existing.read_text() == '{"old": 0}\n{"a": 1}\n'
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_the_prefix_is_used_in_the_file_name(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -250,7 +245,6 @@ def test_the_prefix_is_used_in_the_file_name(
     assert (workdir / "out" / "site-2016-01-01-12.json").is_file()
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_daily_files_have_the_day_but_not_the_hour_in_their_name(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -263,7 +257,6 @@ def test_daily_files_have_the_day_but_not_the_hour_in_their_name(
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_new_hour_starts_a_new_file(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -285,7 +278,6 @@ def test_a_new_hour_starts_a_new_file(
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_new_hour_does_not_start_a_new_daily_file(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -302,7 +294,6 @@ def test_a_new_hour_does_not_start_a_new_daily_file(
     assert path.read_text() == '{"a": 1}\n{"b": 2}\n'
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_new_day_starts_a_new_daily_file(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -321,7 +312,6 @@ def test_a_new_day_starts_a_new_daily_file(
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_directory_per_day_is_made_on_request(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -342,7 +332,6 @@ def test_a_directory_per_day_is_made_on_request(
     ).is_file()
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_directory_per_day_that_exists_is_used(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -355,7 +344,6 @@ def test_a_directory_per_day_that_exists_is_used(
     ).is_file()
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_the_output_files_are_not_left_open(
     workdir: Path, se2file: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,7 +367,6 @@ def test_the_output_files_are_not_left_open(
 # --- when to stop ------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_file_is_processed_once_and_then_the_script_ends(
     workdir: Path, se2file: Callable[..., Any], clock: Clock
 ) -> None:
@@ -392,7 +379,6 @@ def test_a_file_is_processed_once_and_then_the_script_ends(
     assert 0 < len(clock.sleeps) <= 20
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_waiting_forever_on_stdin_goes_on_after_many_blank_lines(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -422,7 +408,6 @@ def test_stdin_without_waiting_forever_ends_after_a_few_blank_lines(
     assert list((workdir / "out").iterdir()) == []
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_blank_line_count_is_reset_by_data(
     workdir: Path, se2file: Callable[..., Any]
 ) -> None:
@@ -485,7 +470,6 @@ def test_debug_shows_the_data_that_is_received(
     assert 'Got some data: {"a": 1}' in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_without_debug_nothing_is_printed(
     workdir: Path,
     se2file: Callable[..., Any],
@@ -527,3 +511,33 @@ def test_debug_reports_the_loop_count_with_a_readable_time(
     out = capsys.readouterr().out
     # %M (minutes) and %S (seconds), not %m (month) and %s (epoch)
     assert "We've looped 60 times at 2016-01-01-12:30:00" in out
+
+
+def test_debug_says_when_an_output_file_is_closed_after_no_data(
+    workdir: Path,
+    se2file: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (workdir / "out").mkdir()
+
+    se2file(
+        "-v",
+        "-b",
+        "out",
+        stdin=['{"a": 1}\n', dt.timedelta(hours=1), ""],
+    )
+
+    assert "No data for 120 seconds, closing file" in capsys.readouterr().err
+
+
+def test_without_debug_the_loop_count_is_not_reported(
+    workdir: Path,
+    se2file: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (workdir / "out").mkdir()
+
+    with pytest.raises(InputExhausted):
+        se2file("-b", "out", "-w", stdin=['{"a": 1}\n'] * 60, then_stop=True)
+
+    assert "looped" not in capsys.readouterr().out
