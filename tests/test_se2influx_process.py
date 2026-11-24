@@ -122,7 +122,6 @@ def test_every_option_can_be_given(parse):
         ("--max_log_size", "max_log_size", 2048),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="Issue #27")
 def test_numeric_options_are_numbers(parse, option, attribute, value):
     assert getattr(parse(option, str(value)), attribute) == value
 
