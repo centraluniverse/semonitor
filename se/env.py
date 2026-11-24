@@ -441,6 +441,8 @@ def get_args():
     """
     parser = _make_parser()
     args = parser.parse_args()
+    if not args.logfile:
+        parser.error("The log destination must not be empty")
     # no rated power: {}
     if args.rated_power is None:
         args.rated_power = {}
