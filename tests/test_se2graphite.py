@@ -7,7 +7,7 @@ import sys
 import time
 import types
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 
@@ -19,23 +19,25 @@ METRIC = re.compile(
 
 
 class FakeSocket:
-    instances: ClassVar[list] = []
+    instances: ClassVar[list[FakeSocket]] = []
 
-    def __init__(self, *args, **_kwargs):
+    def __init__(
+        self, *args: socket.AddressFamily | socket.SocketKind, **_kwargs: Any
+    ) -> None:
         self.args = args
-        self.address = None
-        self.sent = []
+        self.address: tuple[str, int] | None = None
+        self.sent: list[Any] = []
         self.closed = False
         self.timeout = None
         FakeSocket.instances.append(self)
 
-    def settimeout(self, timeout):
+    def settimeout(self, timeout: Any) -> None:
         self.timeout = timeout
 
-    def connect(self, address):
+    def connect(self, address: tuple[str, int]) -> None:
         self.address = address
 
-    def send(self, data):
+    def send(self, data: bytes) -> int:
         if isinstance(data, str):
             msg = "a bytes-like object is required, not 'str'"
             raise TypeError(msg)
@@ -44,14 +46,14 @@ class FakeSocket:
 
     sendall = send
 
-    def close(self):
+    def close(self) -> None:
         self.closed = True
 
 
 class Env:
-    def __init__(self):
-        self.syslog = []
-        self.sleeps = []
+    def __init__(self) -> None:
+        self.syslog: list[Any] = []
+        self.sleeps: list[Any] = []
 
 
 # the socket, syslog and sleep are faked
@@ -59,10 +61,10 @@ pytestmark = pytest.mark.usefixtures("env")
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch: pytest.MonkeyPatch) -> Env:
     FakeSocket.instances = []
     state = Env()
-    fake_syslog = types.ModuleType("syslog")
+    fake_syslog: Any = types.ModuleType("syslog")
     fake_syslog.syslog = state.syslog.append
     monkeypatch.setitem(sys.modules, "syslog", fake_syslog)
     monkeypatch.setattr(socket, "socket", FakeSocket)
@@ -72,7 +74,9 @@ def env(monkeypatch):
     return state
 
 
-def run_se2graphite(monkeypatch, *args, stdin=""):
+def run_se2graphite(
+    monkeypatch: pytest.MonkeyPatch, *args: str, stdin: str = ""
+) -> FakeSocket:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
     runpy.run_path(str(SCRIPT), run_name="__main__")
@@ -80,7 +84,7 @@ def run_se2graphite(monkeypatch, *args, stdin=""):
     return connection
 
 
-def metrics(connection):
+def metrics(connection: FakeSocket) -> list[tuple[str, str, float]]:
     parsed = []
     for data in connection.sent:
         match = METRIC.match(data)
@@ -95,18 +99,18 @@ def metrics(connection):
     return parsed
 
 
-def names_and_values(connection):
+def names_and_values(connection: FakeSocket) -> list[tuple[str, str]]:
     return [(name, value) for name, value, _ in metrics(connection)]
 
 
-def device(**attrs):
+def device(**attrs: Any) -> dict[str, Any]:
     # se2graphite needs a Date and a Time. Their value is filler, the
     # timestamps have their own tests.
     return {"Date": "2016-01-01", "Time": "12:37:48", **attrs}
 
 
-def line(**sections):
-    data = {"events": {}, "inverters": {}, "optimizers": {}}
+def line(**sections: Any) -> str:
+    data: dict[str, Any] = {"events": {}, "inverters": {}, "optimizers": {}}
     data.update(sections)
     return json.dumps(data) + "\n"
 
@@ -115,8 +119,8 @@ def line(**sections):
 
 
 def test_connects_to_the_graphite_plaintext_port_on_localhost_by_default(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     connection = run_se2graphite(monkeypatch)
 
     assert connection.address == ("localhost", 2003)
@@ -124,7 +128,7 @@ def test_connects_to_the_graphite_plaintext_port_on_localhost_by_default(
     assert connection.sent == []
 
 
-def test_host_and_port_can_be_changed(monkeypatch):
+def test_host_and_port_can_be_changed(monkeypatch: pytest.MonkeyPatch) -> None:
     connection = run_se2graphite(
         monkeypatch, "-h", "graphite.lan", "-p", "2203"
     )
@@ -132,12 +136,14 @@ def test_host_and_port_can_be_changed(monkeypatch):
     assert connection.address == ("graphite.lan", 2203)
 
 
-def test_a_non_numeric_port_is_an_error(monkeypatch):
+def test_a_non_numeric_port_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     with pytest.raises(ValueError, match="plaintext"):
         run_se2graphite(monkeypatch, "-p", "plaintext")
 
 
-def test_unknown_options_are_an_error(monkeypatch):
+def test_unknown_options_are_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(Exception, match="-z"):
         run_se2graphite(monkeypatch, "-z")
 
@@ -145,7 +151,9 @@ def test_unknown_options_are_an_error(monkeypatch):
 # --- metrics -----------------------------------------------------------------
 
 
-def test_every_numeric_attribute_becomes_a_metric(monkeypatch):
+def test_every_numeric_attribute_becomes_a_metric(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stdin = line(inverters={"I1": device(Pac=1.5, Vac=240)})
 
     connection = run_se2graphite(monkeypatch, stdin=stdin)
@@ -156,7 +164,9 @@ def test_every_numeric_attribute_becomes_a_metric(monkeypatch):
     ]
 
 
-def test_each_metric_is_one_newline_terminated_message(monkeypatch):
+def test_each_metric_is_one_newline_terminated_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     connection = run_se2graphite(
         monkeypatch, stdin=line(inverters={"I1": device(Pac=1.5)})
     )
@@ -166,7 +176,9 @@ def test_each_metric_is_one_newline_terminated_message(monkeypatch):
     assert connection.sent[0].count(b"\n") == 1
 
 
-def test_the_base_is_prepended_with_a_dot(monkeypatch):
+def test_the_base_is_prepended_with_a_dot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     connection = run_se2graphite(
         monkeypatch,
         "-b",
@@ -194,7 +206,9 @@ def test_the_base_is_prepended_with_a_dot(monkeypatch):
         ),
     ],
 )
-def test_attributes_that_are_not_numbers_are_not_sent(monkeypatch, attrs):
+def test_attributes_that_are_not_numbers_are_not_sent(
+    monkeypatch: pytest.MonkeyPatch, attrs: dict[str, Any]
+) -> None:
     connection = run_se2graphite(
         monkeypatch, stdin=line(inverters={"I1": device(**attrs)})
     )
@@ -202,7 +216,9 @@ def test_attributes_that_are_not_numbers_are_not_sent(monkeypatch, attrs):
     assert connection.sent == []
 
 
-def test_date_and_time_are_not_sent_as_metrics(monkeypatch):
+def test_date_and_time_are_not_sent_as_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     connection = run_se2graphite(
         monkeypatch, stdin=line(inverters={"I1": device(Pac=1)})
     )
@@ -210,7 +226,7 @@ def test_date_and_time_are_not_sent_as_metrics(monkeypatch):
     assert [name for name, *_ in metrics(connection)] == ["inverters.I1.Pac"]
 
 
-def test_numeric_strings_are_sent(monkeypatch):
+def test_numeric_strings_are_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     connection = run_se2graphite(
         monkeypatch, stdin=line(inverters={"I1": device(Pac="12.5")})
     )
@@ -218,7 +234,9 @@ def test_numeric_strings_are_sent(monkeypatch):
     assert names_and_values(connection) == [("inverters.I1.Pac", "12.5")]
 
 
-def test_every_line_and_device_is_sent_in_order(monkeypatch):
+def test_every_line_and_device_is_sent_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stdin = line(
         inverters={"I1": device(Pac=1)}, optimizers={"O1": device(Vmod=2)}
     )
@@ -234,8 +252,8 @@ def test_every_line_and_device_is_sent_in_order(monkeypatch):
 
 
 def test_it_sleeps_between_metrics_instead_of_flooding_graphite(
-    env, monkeypatch
-):
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2graphite(
         monkeypatch, stdin=line(inverters={"I1": device(Pac=1, Vac=2, Iac=3)})
     )
@@ -257,8 +275,8 @@ def test_it_sleeps_between_metrics_instead_of_flooding_graphite(
     ],
 )
 def test_date_and_time_are_the_timestamp_in_local_time(
-    monkeypatch, date, time_, epoch
-):
+    monkeypatch: pytest.MonkeyPatch, date: str, time_: str, epoch: int
+) -> None:
     stdin = line(inverters={"I1": {"Date": date, "Time": time_, "Pac": 1}})
 
     connection = run_se2graphite(monkeypatch, stdin=stdin)
@@ -266,7 +284,9 @@ def test_date_and_time_are_the_timestamp_in_local_time(
     assert metrics(connection)[0][2] == epoch
 
 
-def test_the_timestamp_follows_the_local_timezone_including_dst(monkeypatch):
+def test_the_timestamp_follows_the_local_timezone_including_dst(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("TZ", "Europe/Amsterdam")
     time.tzset()
     try:
@@ -292,7 +312,9 @@ def test_the_timestamp_follows_the_local_timezone_including_dst(monkeypatch):
     assert winter_epoch == 1451646000
 
 
-def test_a_missing_time_is_logged_and_replaced_by_the_epoch(env, monkeypatch):
+def test_a_missing_time_is_logged_and_replaced_by_the_epoch(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(inverters={"I1": {"Date": "2016-01-01", "Pac": 1}})
 
     connection = run_se2graphite(monkeypatch, stdin=stdin)
@@ -303,7 +325,9 @@ def test_a_missing_time_is_logged_and_replaced_by_the_epoch(env, monkeypatch):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #25")
-def test_a_badly_formatted_date_is_logged_not_fatal(env, monkeypatch):
+def test_a_badly_formatted_date_is_logged_not_fatal(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(
         inverters={"I1": {"Date": "01/02/2016", "Time": "12:00:00", "Pac": 1}}
     )
@@ -315,7 +339,9 @@ def test_a_badly_formatted_date_is_logged_not_fatal(env, monkeypatch):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #26")
-def test_invalid_json_is_logged_and_the_rest_is_still_sent(env, monkeypatch):
+def test_invalid_json_is_logged_and_the_rest_is_still_sent(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = "this is not json\n" + line(inverters={"I1": device(Pac=1)})
 
     connection = run_se2graphite(monkeypatch, stdin=stdin)

@@ -5,6 +5,7 @@ import math
 import operator
 import struct
 import time
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -19,6 +20,11 @@ from se.datadevices import (
 )
 
 from .conftest import GOLDEN_DIR, SAMPLES
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
 
 LOGGER = "se.datadevices"
 
@@ -227,7 +233,7 @@ METER_P2X = 50
 
 
 @functools.cache
-def recorded_messages(rec_path):
+def recorded_messages(rec_path: Path) -> tuple[Any, ...]:
     messages = []
     for raw in rec_path.read_bytes().split(se.msg.magic)[1:]:
         function, data = se.msg.parse_msg(raw)[3:]
@@ -243,22 +249,22 @@ def recorded_messages(rec_path):
     return tuple(messages)
 
 
-def se_type_of(record):
-    return struct.unpack_from("<H", record)[0]
+def se_type_of(record: bytes) -> int:
+    return int(struct.unpack_from("<H", record)[0])
 
 
-def rec_type_of(record):
+def rec_type_of(record: bytes) -> int:
     return record[8 + METER_REC_TYPE]
 
 
-def parsed_by_parse_device(rec_path):
+def parsed_by_parse_device(rec_path: Path) -> list[list[bytes]]:
     return [
         [rec for rec in message if se_type_of(rec) not in PARSED_BY_DATA]
         for message in recorded_messages(rec_path)
     ]
 
 
-def records_of_type(se_type):
+def records_of_type(se_type: int) -> list[tuple[str, bytes]]:
     return [
         (sample, rec)
         for sample in SAMPLES
@@ -271,21 +277,27 @@ def records_of_type(se_type):
 # Only the first record of each layout, as the others are parsed the same way.
 # That all the recorded records are parsed right, is for
 # test_recorded_devices_merge_to_the_golden_devices.
-def record_params(se_type, layout=len):
-    params = {}
+def record_params(
+    se_type: int, layout: Callable[..., Any] = len
+) -> list[pytest.ParameterSet]:
+    params: dict[str, Any] = {}
     for stem, rec in records_of_type(se_type):
         key = layout(rec)
         params.setdefault(key, pytest.param(rec, id=f"{stem}-{key}"))
     return list(params.values())
 
 
-def meter_params(*rec_types):
+def meter_params(*rec_types: int) -> list[pytest.ParameterSet]:
     return [
-        param for param in METERS if rec_type_of(param.values[0]) in rec_types
+        param
+        for param in METERS
+        if rec_type_of(param.values[0]) in rec_types  # type: ignore[arg-type]  # pytest does not type the values
     ]
 
 
-def _retag(params, prefix, explorer):
+def _retag(
+    params: list[pytest.ParameterSet], prefix: str, *, explorer: bool
+) -> list[pytest.ParameterSet]:
     return [
         pytest.param(param.values[0], explorer, id=f"{prefix}-{param.id}")
         for param in params
@@ -297,18 +309,19 @@ METERS = record_params(0x0022, lambda rec: f"rec{rec_type_of(rec)}")
 UNKNOWN = record_params(0x0018)
 
 
-def table_row(se_type, rec_type=None):
+def table_row(se_type: int, rec_type: int | None = None) -> tuple[Any, ...]:
     (row,) = [
         row for row in DECODED if row[1] == se_type and row[2] == rec_type
     ]
     return row
 
 
-def table_expected(se_type, rec_type=None):
-    return table_row(se_type, rec_type)[3]
+def table_expected(se_type: int, rec_type: int | None = None) -> dict[str, Any]:
+    expected: dict[str, Any] = table_row(se_type, rec_type)[3]
+    return expected
 
 
-def table_record(se_type, rec_type=None):
+def table_record(se_type: int, rec_type: int | None = None) -> bytes:
     stem = table_row(se_type, rec_type)[0]
     return next(
         rec
@@ -317,20 +330,20 @@ def table_record(se_type, rec_type=None):
     )
 
 
-def resized(record, payload):
+def resized(record: bytes, payload: bytes) -> bytes:
     return record[:6] + struct.pack("<H", len(payload)) + payload
 
 
-def patched(record, offset, new_bytes):
+def patched(record: bytes, offset: int, new_bytes: bytes) -> bytes:
     start = 8 + offset
     return record[:start] + new_bytes + record[start + len(new_bytes) :]
 
 
-def payload_of(record):
+def payload_of(record: bytes) -> bytes:
     return record[8:]
 
 
-def comparable(device):
+def comparable(device: Any) -> Any:
     return {
         key: "nan" if isinstance(value, float) and math.isnan(value) else value
         for key, value in device.items()
@@ -344,7 +357,7 @@ pytestmark = pytest.mark.usefixtures("isolate_class_state")
 
 
 @pytest.fixture
-def isolate_class_state(monkeypatch):
+def isolate_class_state(monkeypatch: pytest.MonkeyPatch) -> None:
     for cls in (ParseDevice0x0022, ParseDevice0x0030, ParseDeviceExplorer):
         monkeypatch.setattr(cls, "field_defs", list(vars(cls)["field_defs"]))
     monkeypatch.setattr(
@@ -355,15 +368,15 @@ def isolate_class_state(monkeypatch):
 
 
 @pytest.fixture
-def parse_calls(monkeypatch):
+def parse_calls(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls = []
 
-    def count(cls):
+    def count(cls: Any) -> None:
         original = vars(cls)["parse_dev_table"]
 
-        def counted(self, data):
+        def counted(self: Any, data: bytes) -> None:
             calls.append(type(self).__name__)
-            return original(self, data)
+            original(self, data)
 
         monkeypatch.setattr(cls, "parse_dev_table", counted)
 
@@ -372,7 +385,7 @@ def parse_calls(monkeypatch):
     return calls
 
 
-def raise_value_error(_timestamp):
+def raise_value_error(_timestamp: int) -> None:
     raise ValueError
 
 
@@ -389,11 +402,15 @@ def raise_value_error(_timestamp):
         (0, "0"),
     ],
 )
-def test_parse_id_masks_flag_bit_and_gives_upper_case(se_id, expected):
+def test_parse_id_masks_flag_bit_and_gives_upper_case(
+    se_id: int, expected: str
+) -> None:
     assert ParseDevice.parse_id(se_id) == expected
 
 
-def test_date_and_time_stamps_use_local_time(monkeypatch):
+def test_date_and_time_stamps_use_local_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stamp = 1_700_000_000  # 2023-11-14 22:13:20 UTC
 
     assert ParseDevice.format_date_stamp(stamp) == "2023-11-14"
@@ -411,7 +428,9 @@ def test_date_and_time_stamps_use_local_time(monkeypatch):
 @pytest.mark.parametrize(
     "method", [ParseDevice.format_date_stamp, ParseDevice.format_time_stamp]
 )
-def test_unrepresentable_time_stamp_is_reported_as_invalid(caplog, method):
+def test_unrepresentable_time_stamp_is_reported_as_invalid(
+    caplog: pytest.LogCaptureFixture, method: Callable[..., Any]
+) -> None:
     with caplog.at_level(logging.INFO, logger=LOGGER):
         assert method(10**20) == "invalid"
 
@@ -451,23 +470,23 @@ def test_unrepresentable_time_stamp_is_reported_as_invalid(caplog, method):
         ),
     ],
 )
-def test_hex_data_wraps_after_16_bytes(data, expected):
+def test_hex_data_wraps_after_16_bytes(data: bytes, expected: str) -> None:
     assert ParseDevice.hex_data(data) == expected
 
 
 @pytest.mark.parametrize("data", [b"", b"\x00", bytes(range(40))])
-def test_unhex_data_inverts_hex_data(data):
+def test_unhex_data_inverts_hex_data(data: bytes) -> None:
     assert ParseDevice.unhex_data(ParseDevice.hex_data(data)) == data
 
 
-def test_unhex_data_ignores_spaces_and_separators():
+def test_unhex_data_ignores_spaces_and_separators() -> None:
     assert ParseDevice.unhex_data("00 01 | ff") == b"\x00\x01\xff"
 
 
 # --- unknown devices (real records) ------------------------------------------
 
 
-def test_unknown_device_is_parsed_as_timestamp_plus_hex():
+def test_unknown_device_is_parsed_as_timestamp_plus_hex() -> None:
     dev = ParseDevice(table_record(0x0018))
 
     assert type(dev) is ParseDevice
@@ -475,7 +494,7 @@ def test_unknown_device_is_parsed_as_timestamp_plus_hex():
     assert dev.field_defs_len == dev["devLen"]
 
 
-def test_unknown_device_hex_wraps_every_16_bytes():
+def test_unknown_device_hex_wraps_every_16_bytes() -> None:
     dev = ParseDevice(table_record(0x0043))
 
     lines = dev["Undeciphered_data"].split(" | ")
@@ -484,7 +503,7 @@ def test_unknown_device_hex_wraps_every_16_bytes():
     assert lines[0] == "01 00 01 00 05 00 11 00 dd 0a 43 20 00 c3 0a 43"
 
 
-def test_unknown_device_hex_survives_the_not_reported_float_pattern():
+def test_unknown_device_hex_survives_the_not_reported_float_pattern() -> None:
     dev = ParseDevice(table_record(0x0041))
 
     assert comparable(dev) == table_expected(0x0041)
@@ -494,7 +513,9 @@ def test_unknown_device_hex_survives_the_not_reported_float_pattern():
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_unknown_device_of_exactly_four_bytes_has_no_hex_tail(record):
+def test_unknown_device_of_exactly_four_bytes_has_no_hex_tail(
+    record: bytes,
+) -> None:
     dev = ParseDevice(resized(record, payload_of(record)[:4]))
 
     assert "Undeciphered_data" not in dev
@@ -503,15 +524,17 @@ def test_unknown_device_of_exactly_four_bytes_has_no_hex_tail(record):
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_unknown_device_too_short_for_a_timestamp_is_rejected(record):
+def test_unknown_device_too_short_for_a_timestamp_is_rejected(
+    record: bytes,
+) -> None:
     with pytest.raises(ValueError, match="more bytes, 4, than the message"):
         ParseDevice(resized(record, payload_of(record)[:2]))
 
 
 @pytest.mark.parametrize("short_record", record_params(0x0040))
 def test_unknown_devices_of_different_length_do_not_share_definitions(
-    short_record,
-):
+    short_record: bytes,
+) -> None:
     long_dev = ParseDevice(table_record(0x0043))
     short_dev = ParseDevice(short_record)
     again = ParseDevice(table_record(0x0043))
@@ -524,7 +547,7 @@ def test_unknown_devices_of_different_length_do_not_share_definitions(
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_unknown_device_is_wrapped_by_type_and_id(record):
+def test_unknown_device_is_wrapped_by_type_and_id(record: bytes) -> None:
     dev = ParseDevice(record)
 
     wrapped = dev.wrap_in_ids()
@@ -534,7 +557,7 @@ def test_unknown_device_is_wrapped_by_type_and_id(record):
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_devices_parsed_from_the_same_record_are_equal(record):
+def test_devices_parsed_from_the_same_record_are_equal(record: bytes) -> None:
     dev = ParseDevice(record)
     same = ParseDevice(record)
 
@@ -544,8 +567,8 @@ def test_devices_parsed_from_the_same_record_are_equal(record):
     assert operator.eq(dict(dev), dev)
 
 
-def test_devices_with_a_different_type_or_id_are_not_equal():
-    record = UNKNOWN[0].values[0]
+def test_devices_with_a_different_type_or_id_are_not_equal() -> None:
+    record: Any = UNKNOWN[0].values[0]
     dev = ParseDevice(record)
     other_type = ParseDevice(record)
     other_type.dev_type = "other_0x0018"
@@ -557,13 +580,13 @@ def test_devices_with_a_different_type_or_id_are_not_equal():
     assert not operator.eq(dev, other_type)
 
 
-def test_devices_are_not_hashable():
+def test_devices_are_not_hashable() -> None:
     with pytest.raises(TypeError):
-        hash(ParseDevice(UNKNOWN[0].values[0]))
+        hash(ParseDevice(UNKNOWN[0].values[0]))  # type: ignore[arg-type]  # pytest does not type the values
 
 
-def test_explorer_devices_from_the_same_record_are_equal():
-    record = UNKNOWN[0].values[0]
+def test_explorer_devices_from_the_same_record_are_equal() -> None:
+    record: Any = UNKNOWN[0].values[0]
     dev = ParseDevice(record, explorer=True)
     same = ParseDevice(record, explorer=True)
 
@@ -575,8 +598,10 @@ def test_explorer_devices_from_the_same_record_are_equal():
 
 
 @pytest.mark.parametrize("attribute", ["se_type", "_field_defs_len"])
-def test_explorer_devices_with_a_different_attribute_are_not_equal(attribute):
-    record = UNKNOWN[0].values[0]
+def test_explorer_devices_with_a_different_attribute_are_not_equal(
+    attribute: str,
+) -> None:
+    record: Any = UNKNOWN[0].values[0]
     dev = ParseDevice(record, explorer=True)
     other = ParseDevice(record, explorer=True)
     vars(other)[attribute] = -1
@@ -585,14 +610,14 @@ def test_explorer_devices_with_a_different_attribute_are_not_equal(attribute):
     assert not operator.eq(dev, other)
 
 
-def test_base_class_has_no_exported_items():
+def test_base_class_has_no_exported_items() -> None:
     assert ParseDevice.item_names() == []
 
 
 # --- batteries (0x0030) ------------------------------------------------------
 
 
-def test_battery_record_is_decoded():
+def test_battery_record_is_decoded() -> None:
     dev = ParseDevice(table_record(0x0030))
 
     assert type(dev) is ParseDevice0x0030
@@ -601,7 +626,7 @@ def test_battery_record_is_decoded():
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_battery_id_is_a_string_without_trailing_nulls(record):
+def test_battery_id_is_a_string_without_trailing_nulls(record: bytes) -> None:
     dev = ParseDevice(record)
 
     assert isinstance(dev["batteryId"], str)
@@ -609,7 +634,7 @@ def test_battery_id_is_a_string_without_trailing_nulls(record):
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_battery_not_reported_float_is_nan(record):
+def test_battery_not_reported_float_is_nan(record: bytes) -> None:
     dev = ParseDevice(patched(record, 60, b"\xff\xff\x7f\xff"))
 
     assert math.isnan(dev["Temp"])
@@ -617,7 +642,7 @@ def test_battery_not_reported_float_is_nan(record):
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_battery_is_wrapped_by_type_id_and_battery_id(record):
+def test_battery_is_wrapped_by_type_id_and_battery_id(record: bytes) -> None:
     dev = ParseDevice(record)
 
     assert dev.wrap_in_ids() == {
@@ -626,7 +651,7 @@ def test_battery_is_wrapped_by_type_id_and_battery_id(record):
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_battery_with_trailing_bytes_keeps_them_as_hex(record):
+def test_battery_with_trailing_bytes_keeps_them_as_hex(record: bytes) -> None:
     expected = ParseDevice(record)
     dev = ParseDevice(resized(record, payload_of(record) + b"\x01\x02\x03"))
 
@@ -636,7 +661,9 @@ def test_battery_with_trailing_bytes_keeps_them_as_hex(record):
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_trailing_bytes_become_a_part_of_the_battery_definition(record):
+def test_trailing_bytes_become_a_part_of_the_battery_definition(
+    record: bytes,
+) -> None:
     ParseDevice(resized(record, payload_of(record) + b"\x01"))
 
     assert ParseDevice0x0030.item_names()[-1] == "Undeciphered_data"
@@ -648,8 +675,8 @@ def test_trailing_bytes_become_a_part_of_the_battery_definition(record):
 @pytest.mark.xfail(strict=True, reason="Issue #34")
 @pytest.mark.parametrize("record", BATTERIES)
 def test_battery_longer_than_defined_does_not_break_the_next_normal_one(
-    record,
-):
+    record: bytes,
+) -> None:
     expected = ParseDevice(record)
     ParseDevice(resized(record, payload_of(record) + b"\x01"))
 
@@ -660,14 +687,14 @@ def test_battery_longer_than_defined_does_not_break_the_next_normal_one(
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_battery_shorter_than_its_definition_is_rejected(record):
+def test_battery_shorter_than_its_definition_is_rejected(record: bytes) -> None:
     size = len(payload_of(record))
 
     with pytest.raises(ValueError, match=rf"more bytes, {size}, than .* 4"):
         ParseDevice(resized(record, payload_of(record)[:4]))
 
 
-def test_battery_item_names_are_the_exported_fields():
+def test_battery_item_names_are_the_exported_fields() -> None:
     assert ParseDevice0x0030.item_names() == [
         "Date",
         "Time",
@@ -686,14 +713,14 @@ def test_battery_item_names_are_the_exported_fields():
     ]
 
 
-def failing_battery_hypothesis(record):
+def failing_battery_hypothesis(record: bytes) -> bytes:
     return patched(record, BATTERY_ZERO_48, struct.pack("<f", 1e30))
 
 
 @pytest.mark.parametrize("record", BATTERIES)
 def test_battery_with_nonzero_unused_field_logs_failed_hypothesis(
-    record, caplog
-):
+    record: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
     plain = ParseDevice(record)
 
     with caplog.at_level(logging.WARNING):
@@ -710,7 +737,9 @@ def test_battery_with_nonzero_unused_field_logs_failed_hypothesis(
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_failed_hypothesis_is_logged_once(record, caplog):
+def test_failed_hypothesis_is_logged_once(
+    record: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
     with caplog.at_level(logging.WARNING):
         ParseDevice(failing_battery_hypothesis(record))
 
@@ -718,14 +747,18 @@ def test_failed_hypothesis_is_logged_once(record, caplog):
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_failed_hypothesis_is_logged_by_the_module_logger(record, caplog):
+def test_failed_hypothesis_is_logged_by_the_module_logger(
+    record: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
     with caplog.at_level(logging.WARNING):
         ParseDevice(failing_battery_hypothesis(record))
 
     assert {record.name for record in caplog.records} == {LOGGER}
 
 
-def test_recorded_batteries_and_meters_satisfy_the_hypotheses(caplog):
+def test_recorded_batteries_and_meters_satisfy_the_hypotheses(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     records = records_of_type(0x0030) + records_of_type(0x0022)
     assert records
 
@@ -739,7 +772,7 @@ def test_recorded_batteries_and_meters_satisfy_the_hypotheses(caplog):
 # --- meters (0x0022) ---------------------------------------------------------
 
 
-def test_meter_grid_record_is_decoded():
+def test_meter_grid_record_is_decoded() -> None:
     dev = ParseDevice(table_record(0x0022, 5))
 
     assert type(dev) is ParseDevice0x0022
@@ -747,14 +780,16 @@ def test_meter_grid_record_is_decoded():
     assert dev.field_defs_len == dev["devLen"]
 
 
-def test_meter_consumption_record_has_interval_data_only():
+def test_meter_consumption_record_has_interval_data_only() -> None:
     dev = ParseDevice(table_record(0x0022, 3))
 
     assert comparable(dev) == table_expected(0x0022, 3)
 
 
 @pytest.mark.parametrize("record", meter_params(3, 9))
-def test_meter_not_reported_float_is_nan_in_both_positions(record):
+def test_meter_not_reported_float_is_nan_in_both_positions(
+    record: bytes,
+) -> None:
     dev = ParseDevice(record)
 
     assert math.isnan(dev["P2X"]) is (rec_type_of(record) == 3)
@@ -772,7 +807,9 @@ def test_meter_not_reported_float_is_nan_in_both_positions(record):
         (-3.4e38, True),
     ],
 )
-def test_meter_power_below_minus_3e38_is_not_a_number(record, p2x, is_nan):
+def test_meter_power_below_minus_3e38_is_not_a_number(
+    record: bytes, p2x: float, *, is_nan: bool
+) -> None:
     patched_record = patched(record, METER_P2X, struct.pack("<f", p2x))
 
     dev = ParseDevice(patched_record)
@@ -782,7 +819,7 @@ def test_meter_power_below_minus_3e38_is_not_a_number(record, p2x, is_nan):
         assert dev["P2X"] == struct.unpack("<f", struct.pack("<f", p2x))[0]
 
 
-def test_p2x_of_exactly_minus_3e38_is_kept():
+def test_p2x_of_exactly_minus_3e38_is_kept() -> None:
     dev = dict.__new__(ParseDevice0x0022)
     dev["P2X"] = -3 * 10**38
 
@@ -806,11 +843,13 @@ METER_LABELS = {
         pytest.param(rec, label, id=param.id)
         for param in METERS
         for rec in [param.values[0]]
-        for label in [METER_LABELS.get(rec_type_of(rec))]
+        for label in [METER_LABELS.get(rec_type_of(rec))]  # type: ignore[arg-type]  # pytest does not type the values
         if label is not None
     ],
 )
-def test_meter_is_wrapped_by_type_id_and_record_type(record, label):
+def test_meter_is_wrapped_by_type_id_and_record_type(
+    record: bytes, label: str
+) -> None:
     dev = ParseDevice(record)
 
     assert dev.wrap_in_ids() == {"meters_0x0022": {dev["seId"]: {label: dev}}}
@@ -825,8 +864,8 @@ UNRECOGNIZED_RECORD_TYPES = {
 @pytest.mark.parametrize("rec_type", UNRECOGNIZED_RECORD_TYPES)
 @pytest.mark.parametrize("record", meter_params(9))
 def test_meter_of_unknown_record_type_is_wrapped_with_its_number(
-    record, rec_type
-):
+    record: bytes, rec_type: int
+) -> None:
     patched_record = patched(record, METER_REC_TYPE, bytes([rec_type]))
 
     dev = ParseDevice(patched_record)
@@ -839,14 +878,16 @@ def test_meter_of_unknown_record_type_is_wrapped_with_its_number(
     }
 
 
-def test_pv_production_meter_record_is_decoded():
+def test_pv_production_meter_record_is_decoded() -> None:
     dev = ParseDevice(table_record(0x0022, 9))
 
     assert comparable(dev) == table_expected(0x0022, 9)
 
 
 @pytest.mark.parametrize("record", METERS)
-def test_meter_with_nonzero_padding_logs_failed_hypothesis(record, caplog):
+def test_meter_with_nonzero_padding_logs_failed_hypothesis(
+    record: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
     plain = ParseDevice(record)
     patched_record = patched(record, METER_ZERO_26, b"\x01\x00")
 
@@ -862,7 +903,7 @@ def test_meter_with_nonzero_padding_logs_failed_hypothesis(record, caplog):
     }
 
 
-def test_meter_item_names_are_the_exported_fields():
+def test_meter_item_names_are_the_exported_fields() -> None:
     assert ParseDevice0x0022.item_names() == [
         "Date",
         "Time",
@@ -896,7 +937,9 @@ def test_meter_item_names_are_the_exported_fields():
         *_retag(UNKNOWN, "explorer", explorer=True),
     ],
 )
-def test_each_record_is_parsed_once(parse_calls, record, explorer):
+def test_each_record_is_parsed_once(
+    parse_calls: list[Any], record: bytes, *, explorer: bool
+) -> None:
     ParseDevice(record, explorer=explorer)
 
     assert len(parse_calls) == 1
@@ -906,7 +949,9 @@ def test_each_record_is_parsed_once(parse_calls, record, explorer):
 
 
 @pytest.mark.parametrize("record", METERS)
-def test_derived_items_get_their_defaults(monkeypatch, record):
+def test_derived_items_get_their_defaults(
+    monkeypatch: pytest.MonkeyPatch, record: bytes
+) -> None:
     monkeypatch.setattr(
         ParseDevice0x0022,
         "_derivn",
@@ -922,7 +967,9 @@ def test_derived_items_get_their_defaults(monkeypatch, record):
     assert dev["Label"] == "none"
 
 
-def test_derived_items_are_exported_after_the_defined_ones(monkeypatch):
+def test_derived_items_are_exported_after_the_defined_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         ParseDevice0x0022,
         "_derivn",
@@ -947,8 +994,13 @@ def test_derived_items_are_exported_after_the_defined_ones(monkeypatch):
     ],
 )
 def test_timestamp_that_cannot_be_formatted_gets_a_placeholder(
-    monkeypatch, caplog, record, method, key, placeholder
-):
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    record: bytes,
+    method: str,
+    key: str,
+    placeholder: str,
+) -> None:
     plain = ParseDevice(record)
     other = "Time" if key == "Date" else "Date"
     what = "date" if key == "Date" else "time"
@@ -975,7 +1027,7 @@ FOUR_BYTES = (*TWO_BYTES, "1_hex4", "3_float_LE", "3_float_BE", "4_int4")
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_parses_unknown_device_every_way_it_can(record):
+def test_explorer_parses_unknown_device_every_way_it_can(record: bytes) -> None:
     payload = payload_of(record)
     plain = ParseDevice(record)
 
@@ -1001,7 +1053,9 @@ def test_explorer_parses_unknown_device_every_way_it_can(record):
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_takes_date_and_time_from_the_first_offset(record):
+def test_explorer_takes_date_and_time_from_the_first_offset(
+    record: bytes,
+) -> None:
     dev = ParseDevice(record, explorer=True)
 
     assert dev["Date"] == ParseDevice(record)["Date"]
@@ -1022,7 +1076,9 @@ def test_explorer_takes_date_and_time_from_the_first_offset(record):
         (5, {0: FOUR_BYTES, 2: TWO_BYTES, 4: ONE_BYTE}),
     ],
 )
-def test_explorer_only_parses_the_bytes_that_exist(record, dev_len, layout):
+def test_explorer_only_parses_the_bytes_that_exist(
+    record: bytes, dev_len: int, layout: dict[int, Any]
+) -> None:
     dev = ParseDevice(
         resized(record, payload_of(record)[:dev_len]), explorer=True
     )
@@ -1036,7 +1092,7 @@ def test_explorer_only_parses_the_bytes_that_exist(record, dev_len, layout):
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_item_names_list_everything_it_parsed(record):
+def test_explorer_item_names_list_everything_it_parsed(record: bytes) -> None:
     ParseDevice(resized(record, payload_of(record)[:2]), explorer=True)
 
     names = ParseDeviceExplorer.item_names()
@@ -1053,7 +1109,7 @@ def test_explorer_item_names_list_everything_it_parsed(record):
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_item_names_are_not_repeated(record):
+def test_explorer_item_names_are_not_repeated(record: bytes) -> None:
     ParseDevice(record, explorer=True)
 
     names = ParseDeviceExplorer.item_names()
@@ -1062,17 +1118,19 @@ def test_explorer_item_names_are_not_repeated(record):
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_parse_at_offset_beyond_the_data_adds_nothing(record):
+def test_explorer_parse_at_offset_beyond_the_data_adds_nothing(
+    record: bytes,
+) -> None:
     dev = ParseDevice(resized(record, payload_of(record)[:2]), explorer=True)
     before = dict(dev)
 
-    dev.parse_at_offset(payload_of(record)[:2], 2, 2)
+    dev.parse_at_offset(payload_of(record)[:2], 2, 2)  # type: ignore[attr-defined]  # only the explorer has it
 
     assert dev == before
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_item_is_wrapped_by_its_type(record):
+def test_explorer_item_is_wrapped_by_its_type(record: bytes) -> None:
     dev = ParseDevice(record, explorer=True)
 
     wrapped = dev.wrap_in_ids()
@@ -1083,7 +1141,9 @@ def test_explorer_item_is_wrapped_by_its_type(record):
 
 @pytest.mark.xfail(strict=True, reason="Issue #43")
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_item_is_wrapped_by_the_same_id_as_other_devices(record):
+def test_explorer_item_is_wrapped_by_the_same_id_as_other_devices(
+    record: bytes,
+) -> None:
     explored = ParseDevice(record, explorer=True)
     plain = ParseDevice(record)
 
@@ -1093,7 +1153,9 @@ def test_explorer_item_is_wrapped_by_the_same_id_as_other_devices(record):
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_marks_offsets_that_are_not_a_date(monkeypatch, record):
+def test_explorer_marks_offsets_that_are_not_a_date(
+    monkeypatch: pytest.MonkeyPatch, record: bytes
+) -> None:
     monkeypatch.setattr(
         ParseDevice, "format_date_stamp", staticmethod(raise_value_error)
     )
@@ -1106,7 +1168,7 @@ def test_explorer_marks_offsets_that_are_not_a_date(monkeypatch, record):
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_explorer_is_not_used_for_known_devices(record):
+def test_explorer_is_not_used_for_known_devices(record: bytes) -> None:
     dev = ParseDevice(record, explorer=True)
 
     assert type(dev) is ParseDevice0x0030
@@ -1115,7 +1177,7 @@ def test_explorer_is_not_used_for_known_devices(record):
 # --- documentation of the definitions ----------------------------------------
 
 
-def test_item_defs_describes_every_field_of_a_device():
+def test_item_defs_describes_every_field_of_a_device() -> None:
     text = ParseDevice0x0030.item_defs()
 
     assert "ParseDevice0x0030 / batteries_0x0030 parses data blocks" in text
@@ -1125,7 +1187,7 @@ def test_item_defs_describes_every_field_of_a_device():
     assert "Derived items" not in text
 
 
-def test_item_defs_lists_the_byte_offset_of_each_field():
+def test_item_defs_lists_the_byte_offset_of_each_field() -> None:
     lines = ParseDevice0x0030.item_defs().splitlines()
 
     battery_id = next(line for line in lines if "batteryId" in line)
@@ -1134,7 +1196,9 @@ def test_item_defs_lists_the_byte_offset_of_each_field():
     assert vdc.startswith("16   (  4   )   4.0")
 
 
-def test_item_defs_describes_derived_items(monkeypatch):
+def test_item_defs_describes_derived_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         ParseDevice0x0022, "_derivn", [["Extra", 0.5, True, "net power"]]
     )
@@ -1145,7 +1209,7 @@ def test_item_defs_describes_derived_items(monkeypatch):
     assert "(default=0.5) net power" in text
 
 
-def test_item_defs_of_base_class_describes_all_known_devices():
+def test_item_defs_of_base_class_describes_all_known_devices() -> None:
     text = ParseDevice.item_defs()
 
     assert f"seType = {0xFFFF:#06x}." in text
@@ -1154,7 +1218,7 @@ def test_item_defs_of_base_class_describes_all_known_devices():
     assert "parses data blocks with any unrecognized seType" in text
 
 
-def test_item_defs_of_explorer_explains_how_it_works():
+def test_item_defs_of_explorer_explains_how_it_works() -> None:
     text = ParseDeviceExplorer.item_defs()
 
     assert text.startswith(
@@ -1167,7 +1231,7 @@ def test_item_defs_of_explorer_explains_how_it_works():
 # --- merge_update ------------------------------------------------------------
 
 
-def test_merge_update_adds_missing_keys_at_every_level():
+def test_merge_update_adds_missing_keys_at_every_level() -> None:
     master = {"a": {"x": 1}, "c": {"d": {"e": 1}}}
 
     merge_update(master, {"a": {"y": 2}, "b": 3, "c": {"d": {"f": 4}}})
@@ -1179,7 +1243,7 @@ def test_merge_update_adds_missing_keys_at_every_level():
     }
 
 
-def test_merge_update_does_not_touch_the_contributor():
+def test_merge_update_does_not_touch_the_contributor() -> None:
     update = {"a": {"y": 2}}
 
     merge_update({"a": {"x": 1}}, update)
@@ -1187,7 +1251,9 @@ def test_merge_update_does_not_touch_the_contributor():
     assert update == {"a": {"y": 2}}
 
 
-def test_merge_update_of_identical_values_is_silent(caplog):
+def test_merge_update_of_identical_values_is_silent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     master = {"a": {"x": 1}}
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
@@ -1197,7 +1263,9 @@ def test_merge_update_of_identical_values_is_silent(caplog):
     assert caplog.messages == []
 
 
-def test_merge_update_overwrites_changed_value_and_logs_at_debug(caplog):
+def test_merge_update_overwrites_changed_value_and_logs_at_debug(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     master = {"a": {"x": 1}}
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
@@ -1209,7 +1277,9 @@ def test_merge_update_overwrites_changed_value_and_logs_at_debug(caplog):
     ]
 
 
-def test_merge_update_does_not_report_the_overwrite_above_debug(caplog):
+def test_merge_update_does_not_report_the_overwrite_above_debug(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     master = {"a": {"x": 1}}
 
     with caplog.at_level(logging.INFO, logger=LOGGER):
@@ -1219,7 +1289,7 @@ def test_merge_update_does_not_report_the_overwrite_above_debug(caplog):
     assert caplog.messages == []
 
 
-def test_merge_update_with_empty_contributor_changes_nothing():
+def test_merge_update_with_empty_contributor_changes_nothing() -> None:
     master = {"a": {"x": 1}}
 
     merge_update(master, {})
@@ -1228,16 +1298,18 @@ def test_merge_update_with_empty_contributor_changes_nothing():
 
 
 @pytest.mark.parametrize("battery", BATTERIES)
-def test_merge_of_devices_keeps_every_battery_and_meter_record(battery):
+def test_merge_of_devices_keeps_every_battery_and_meter_record(
+    battery: bytes,
+) -> None:
     battery_dev = ParseDevice(battery)
     se_id = battery_dev["seId"]
     other_battery = ParseDevice(patched(battery, 4, b"T15L0000001\x00"))
     meters = [
-        ParseDevice(param.values[0])
+        ParseDevice(param.values[0])  # type: ignore[arg-type]  # pytest does not type the values
         for param in METERS
-        if ParseDevice(param.values[0])["seId"] == se_id
+        if ParseDevice(param.values[0])["seId"] == se_id  # type: ignore[arg-type]  # pytest does not type the values
     ]
-    master = {}
+    master: dict[str, Any] = {}
 
     for dev in [battery_dev, other_battery, *meters]:
         merge_update(master, dev.wrap_in_ids())
@@ -1257,12 +1329,14 @@ def test_merge_of_devices_keeps_every_battery_and_meter_record(battery):
 
 
 @pytest.mark.parametrize("record", METERS)
-def test_merge_of_a_repeated_device_updates_its_changed_fields(record, caplog):
+def test_merge_of_a_repeated_device_updates_its_changed_fields(
+    record: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
     first = ParseDevice(record)
     old = first["E2X"]
     new = old + 1
     second = ParseDevice(patched(record, METER_E2X, struct.pack("<H", new)))
-    master = {}
+    master: dict[str, Any] = {}
     merge_update(master, first.wrap_in_ids())
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
@@ -1281,7 +1355,7 @@ def test_merge_of_a_repeated_device_updates_its_changed_fields(record, caplog):
     "record",
     [
         param
-        if rec_type_of(param.values[0]) == 5
+        if rec_type_of(param.values[0]) == 5  # type: ignore[arg-type]  # pytest does not type the values
         else pytest.param(
             *param.values,
             id=param.id,
@@ -1290,8 +1364,10 @@ def test_merge_of_a_repeated_device_updates_its_changed_fields(record, caplog):
         for param in METERS
     ],
 )
-def test_merge_of_the_same_record_again_is_silent_even_with_nan(record, caplog):
-    master = {}
+def test_merge_of_the_same_record_again_is_silent_even_with_nan(
+    record: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    master: dict[str, Any] = {}
     merge_update(master, ParseDevice(record).wrap_in_ids())
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
@@ -1303,13 +1379,15 @@ def test_merge_of_the_same_record_again_is_silent_even_with_nan(record, caplog):
 # --- all the recordings against the golden output ----------------------------
 
 
-def test_recorded_devices_merge_to_the_golden_devices(golden, sample):
+def test_recorded_devices_merge_to_the_golden_devices(
+    golden: Callable[..., Any], sample: str
+) -> None:
     messages = parsed_by_parse_device(golden("rec", sample))
     lines = golden("json", sample).read_text(encoding="latin-1").splitlines()
     assert len(lines) == len(messages)
 
     for records, line in zip(messages, lines, strict=True):
-        merged = {}
+        merged: dict[str, Any] = {}
         for record in records:
             merge_update(merged, ParseDevice(record).wrap_in_ids())
         expected = {
@@ -1322,7 +1400,7 @@ def test_recorded_devices_merge_to_the_golden_devices(golden, sample):
         )
 
 
-def test_recorded_device_types_are_those_of_the_samples():
+def test_recorded_device_types_are_those_of_the_samples() -> None:
     found = {
         ParseDevice(rec).dev_type  # the type of the record is under test
         for sample in SAMPLES
@@ -1348,9 +1426,11 @@ def test_recorded_device_types_are_those_of_the_samples():
     "method", [ParseDevice.format_date_stamp, ParseDevice.format_time_stamp]
 )
 def test_invalid_time_stamp_is_logged_with_the_reason(
-    monkeypatch, caplog, method
-):
-    def localtime(_timestamp):
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    method: Callable[..., Any],
+) -> None:
+    def localtime(_timestamp: int) -> None:
         msg = "bad stamp"
         raise ValueError(msg)
 
@@ -1362,7 +1442,7 @@ def test_invalid_time_stamp_is_logged_with_the_reason(
     assert caplog.messages == ["Invalid timestamp: 42 bad stamp"]
 
 
-def test_device_type_with_the_high_bit_set_is_read_unsigned():
+def test_device_type_with_the_high_bit_set_is_read_unsigned() -> None:
     data = struct.pack("<HLH", 0x8001, 0x7F104920, 4) + b"\x01\x00\x00\x00"
 
     dev = ParseDevice(data)
@@ -1372,7 +1452,9 @@ def test_device_type_with_the_high_bit_set_is_read_unsigned():
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_undeciphered_tail_is_documented_as_unknown_as_yet(record):
+def test_undeciphered_tail_is_documented_as_unknown_as_yet(
+    record: bytes,
+) -> None:
     dev = ParseDevice(record)
     tail = len(payload_of(record)) - 4
 
@@ -1386,7 +1468,7 @@ def test_undeciphered_tail_is_documented_as_unknown_as_yet(record):
     ]
 
 
-def test_definition_longer_than_the_message_names_both_lengths():
+def test_definition_longer_than_the_message_names_both_lengths() -> None:
     record = table_record(0x0030)
     dev_len = table_expected(0x0030)["devLen"]
 
@@ -1399,13 +1481,13 @@ def test_definition_longer_than_the_message_names_both_lengths():
     )
 
 
-def test_battery_id_keeps_trailing_x_characters():
+def test_battery_id_keeps_trailing_x_characters() -> None:
     record = patched(table_record(0x0030), 4, b"ABCDEFGHIJX\x00")
 
     assert ParseDevice(record)["batteryId"] == "ABCDEFGHIJX"
 
 
-def test_explorer_keeps_the_device_type_and_serial_unsigned():
+def test_explorer_keeps_the_device_type_and_serial_unsigned() -> None:
     data = struct.pack("<HLH", 0x8001, 0x7F104920, 4) + b"\x01\x00\x00\x00"
 
     dev = ParseDevice(data, explorer=True)
@@ -1416,7 +1498,7 @@ def test_explorer_keeps_the_device_type_and_serial_unsigned():
     assert list(dev.wrap_in_ids()["explore_0x8001"]) == [0x7F104920]
 
 
-def test_explorer_reads_four_byte_integers_unsigned():
+def test_explorer_reads_four_byte_integers_unsigned() -> None:
     data = struct.pack("<HLH", 0x7777, 0x7F104920, 4) + b"\x00\x00\x00\x80"
 
     dev = ParseDevice(data, explorer=True)
@@ -1425,7 +1507,9 @@ def test_explorer_reads_four_byte_integers_unsigned():
 
 
 @pytest.mark.parametrize("record", UNKNOWN)
-def test_explorer_item_names_cover_every_parsing_at_each_offset(record):
+def test_explorer_item_names_cover_every_parsing_at_each_offset(
+    record: bytes,
+) -> None:
     ParseDevice(resized(record, payload_of(record)[:4]), explorer=True)
 
     names = ParseDeviceExplorer.item_names()
@@ -1450,7 +1534,7 @@ def test_explorer_item_names_cover_every_parsing_at_each_offset(record):
     ]
 
 
-def test_item_defs_of_explorer_is_its_exact_help_text():
+def test_item_defs_of_explorer_is_its_exact_help_text() -> None:
     assert ParseDeviceExplorer.item_defs() == (
         f"\n\nParseDeviceExplorer / explore_{0xFFFF:#06x} parses data blocks"
         " with any unrecognized seType.\n"
@@ -1467,7 +1551,13 @@ def test_item_defs_of_explorer_is_its_exact_help_text():
     )
 
 
-def item_line(byte, length, word, name, meaning):
+def item_line(
+    byte: int | str,
+    length: int | str,
+    word: float | str,
+    name: str,
+    meaning: str,
+) -> str:
     return (
         f"{byte:<4} ({length:^6})   {word:<6} | {name:<25} "
         f"\n\t\t\t\t\t\t: {meaning:<0}\n"
@@ -1484,7 +1574,9 @@ ITEM_DEFS_COLUMNS = [
 ]
 
 
-def test_item_defs_tabulates_each_field_with_its_byte_and_word(monkeypatch):
+def test_item_defs_tabulates_each_field_with_its_byte_and_word(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         ParseDevice0x0022,
         "field_defs",
@@ -1512,7 +1604,9 @@ def test_item_defs_tabulates_each_field_with_its_byte_and_word(monkeypatch):
     )
 
 
-def test_item_defs_lists_a_single_field(monkeypatch):
+def test_item_defs_lists_a_single_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         ParseDevice0x0022, "field_defs", [[2, "H", "Solo", None, True, "only"]]
     )

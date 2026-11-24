@@ -3,13 +3,16 @@ import json
 import runpy
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "utilities" / "seprint.py"
 
 
-def run_seprint(monkeypatch, *args, stdin=""):
+def run_seprint(
+    monkeypatch: pytest.MonkeyPatch, *args: str, stdin: str = ""
+) -> int:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
     try:
@@ -22,7 +25,11 @@ def run_seprint(monkeypatch, *args, stdin=""):
     return 0
 
 
-def line(inverters=None, optimizers=None, events=None):
+def line(
+    inverters: dict[str, Any] | None = None,
+    optimizers: dict[str, dict[str, float | str]] | None = None,
+    events: dict[str, dict[str, int | str]] | None = None,
+) -> str:
     return (
         json.dumps(
             {
@@ -35,7 +42,12 @@ def line(inverters=None, optimizers=None, events=None):
     )
 
 
-def inverter(time="12:00:00", eday=1234.5, pac=250.25, vac=240.5):
+def inverter(
+    time: str = "12:00:00",
+    eday: float = 1234.5,
+    pac: float = 250.25,
+    vac: float = 240.5,
+) -> dict[str, Any]:
     return {
         "Date": "2016-01-01",
         "Time": time,
@@ -45,11 +57,13 @@ def inverter(time="12:00:00", eday=1234.5, pac=250.25, vac=240.5):
     }
 
 
-def optimizer(time="12:00:00", eday=12.5):
+def optimizer(
+    time: str = "12:00:00", eday: float = 12.5
+) -> dict[str, float | str]:
     return {"Date": "2016-01-01", "Time": time, "Eday": eday}
 
 
-def event(time="12:00:00"):
+def event(time: str = "12:00:00") -> dict[str, int | str]:
     return {"Date": "2016-01-01", "Time": time, "Type": 1}
 
 
@@ -57,8 +71,8 @@ def event(time="12:00:00"):
 
 
 def test_an_inverter_is_printed_with_energy_power_and_voltage(
-    monkeypatch, capsys
-):
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run_seprint(monkeypatch, stdin=line({"7F104920": inverter()})) == 0
 
     assert capsys.readouterr().out.splitlines() == [
@@ -67,7 +81,9 @@ def test_an_inverter_is_printed_with_energy_power_and_voltage(
     ]
 
 
-def test_an_optimizer_is_printed_with_its_energy(monkeypatch, capsys):
+def test_an_optimizer_is_printed_with_its_energy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run_seprint(monkeypatch, stdin=line(optimizers={"8000AB": optimizer()}))
 
     assert capsys.readouterr().out.splitlines() == [
@@ -76,7 +92,9 @@ def test_an_optimizer_is_printed_with_its_energy(monkeypatch, capsys):
     ]
 
 
-def test_an_event_is_printed_with_its_time(monkeypatch, capsys):
+def test_an_event_is_printed_with_its_time(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run_seprint(monkeypatch, stdin=line(events={"7F104920": event()}))
 
     assert capsys.readouterr().out.splitlines() == [
@@ -86,8 +104,8 @@ def test_an_event_is_printed_with_its_time(monkeypatch, capsys):
 
 
 def test_the_sections_are_printed_in_the_order_inverters_optimizers_events(
-    monkeypatch, capsys
-):
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run_seprint(
         monkeypatch,
         stdin=line({"I1": inverter()}, {"O1": optimizer()}, {"E1": event()}),
@@ -101,7 +119,9 @@ def test_the_sections_are_printed_in_the_order_inverters_optimizers_events(
     assert headings == ["Inverters", "Optimizers", "Events"]
 
 
-def test_the_devices_of_a_section_are_sorted_by_name(monkeypatch, capsys):
+def test_the_devices_of_a_section_are_sorted_by_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run_seprint(
         monkeypatch,
         stdin=line({"7F2": inverter(), "7F1": inverter(), "7F3": inverter()}),
@@ -111,7 +131,9 @@ def test_the_devices_of_a_section_are_sorted_by_name(monkeypatch, capsys):
     assert names == ["7F1", "7F2", "7F3"]
 
 
-def test_empty_sections_are_not_printed(monkeypatch, capsys):
+def test_empty_sections_are_not_printed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run_seprint(monkeypatch, stdin=line({"I1": inverter()}))
 
     out = capsys.readouterr().out
@@ -119,13 +141,17 @@ def test_empty_sections_are_not_printed(monkeypatch, capsys):
     assert "Events" not in out
 
 
-def test_a_line_without_devices_prints_nothing(monkeypatch, capsys):
+def test_a_line_without_devices_prints_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run_seprint(monkeypatch, stdin=line())
 
     assert capsys.readouterr().out == ""
 
 
-def test_every_line_of_the_input_is_printed(monkeypatch, capsys):
+def test_every_line_of_the_input_is_printed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run_seprint(
         monkeypatch,
         stdin=line({"I1": inverter("12:00:00")})
@@ -157,8 +183,11 @@ def test_every_line_of_the_input_is_printed(monkeypatch, capsys):
     ],
 )
 def test_the_numbers_are_fixed_width_with_two_decimals(
-    monkeypatch, capsys, values, expected
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    values: dict[str, Any],
+    expected: str,
+) -> None:
     run_seprint(monkeypatch, stdin=line({"I1": inverter(**values)}))
 
     assert capsys.readouterr().out.splitlines()[1].endswith(expected)
@@ -167,15 +196,17 @@ def test_the_numbers_are_fixed_width_with_two_decimals(
 # --- input -------------------------------------------------------------------
 
 
-def test_empty_input_prints_nothing(monkeypatch, capsys):
+def test_empty_input_prints_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run_seprint(monkeypatch, stdin="") == 0
 
     assert capsys.readouterr().out == ""
 
 
 def test_a_file_that_does_not_exist_is_an_error_not_a_fallback_to_stdin(
-    monkeypatch, capsys
-):
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     code = run_seprint(
         monkeypatch, "missing.json", stdin=line({"I1": inverter()})
     )
@@ -184,11 +215,13 @@ def test_a_file_that_does_not_exist_is_an_error_not_a_fallback_to_stdin(
     assert "Inverters" not in capsys.readouterr().out
 
 
-def test_invalid_json_is_an_error(monkeypatch):
+def test_invalid_json_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     assert run_seprint(monkeypatch, stdin="not json\n") != 0
 
 
-def test_a_device_without_the_expected_fields_is_an_error(monkeypatch):
+def test_a_device_without_the_expected_fields_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     broken = {"Date": "2016-01-01", "Time": "12:00:00"}
 
     assert run_seprint(monkeypatch, stdin=line({"I1": broken})) != 0

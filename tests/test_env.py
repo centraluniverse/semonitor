@@ -2,6 +2,7 @@ import logging
 import logging.handlers
 import re
 import sys
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import serial.tools.list_ports
@@ -9,6 +10,11 @@ import serial.tools.list_ports_common
 
 import se.env
 import se.logutils
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+
 
 FILE_TIMESTAMP = r"[A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d"
 NO_SLAVES = "At least one slave address must be specified for master mode"
@@ -19,11 +25,11 @@ NOT_SERIAL = " is not a valid serial device\n"
 ONLY_SERIAL = "Input device types 2 and 4 are only valid for a serial device"
 
 
-def verbose_flags(count):
+def verbose_flags(count: int) -> list[str]:
     return ["-" + ("v" * count)] if count else []
 
 
-def run_mode(**fields):
+def run_mode(**fields: Any) -> se.env.RunMode:
     return se.env.RunMode(
         **{
             "serial_device": False,
@@ -41,7 +47,7 @@ pytestmark = pytest.mark.usefixtures("no_serial_ports")
 
 
 @pytest.fixture
-def no_serial_ports(monkeypatch):
+def no_serial_ports(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(serial.tools.list_ports, "comports", list)
 
 
@@ -50,7 +56,9 @@ def no_serial_ports(monkeypatch):
 @pytest.fixture(
     params=["/dev/ttyUSB0", "/dev/ttyS9"], ids=["ListPortInfo", "tuple"]
 )
-def serial_port(request, monkeypatch):
+def serial_port(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> str:
     ports = [
         serial.tools.list_ports_common.ListPortInfo(
             "/dev/ttyUSB0", skip_link_detection=True
@@ -58,7 +66,8 @@ def serial_port(request, monkeypatch):
         ("/dev/ttyS9", "description", "hardware id"),
     ]
     monkeypatch.setattr(serial.tools.list_ports, "comports", lambda: ports)
-    return request.param
+    param: str = request.param
+    return param
 
 
 # Return a function that runs se.env.get_args() with the given arguments.
@@ -66,12 +75,12 @@ def serial_port(request, monkeypatch):
 # but only for the handlers added here: the root logger also holds the
 # handlers of pytest itself.
 @pytest.fixture
-def get_args(monkeypatch):
+def get_args(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Any]]:
     root = logging.getLogger()
     level = root.level
-    added = []
+    added: list[Any] = []
 
-    def run(*argv):
+    def run(*argv: str) -> tuple[Any, se.env.RunMode]:
         before = root.handlers[:]
         monkeypatch.setattr(sys, "argv", ["semonitor.py", *map(str, argv)])
         try:
@@ -88,9 +97,11 @@ def get_args(monkeypatch):
 
 
 @pytest.fixture
-def usage_error(get_args, capsys):
+def usage_error(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> Callable[..., Any]:
 
-    def run(*argv):
+    def run(*argv: str) -> str:
         with pytest.raises(SystemExit) as exit_:
             get_args(*argv)
         captured = capsys.readouterr()
@@ -104,7 +115,7 @@ def usage_error(get_args, capsys):
 # the defaults
 
 
-def test_defaults_without_arguments(get_args):
+def test_defaults_without_arguments(get_args: Callable[..., Any]) -> None:
     args, mode = get_args()
 
     assert vars(args) == {
@@ -125,7 +136,7 @@ def test_defaults_without_arguments(get_args):
     assert mode == run_mode()
 
 
-def test_plain_options_are_stored(get_args):
+def test_plain_options_are_stored(get_args: Callable[..., Any]) -> None:
     args, mode = get_args(
         "-a", "-b", 9600, "-f", "-o", "out.json", "-r", "rec.bin", "-x"
     )
@@ -139,7 +150,7 @@ def test_plain_options_are_stored(get_args):
     assert mode == run_mode(following=True)
 
 
-def test_run_mode_has_a_name_for_each_field():
+def test_run_mode_has_a_name_for_each_field() -> None:
     assert se.env.RunMode._fields == (
         "serial_device",
         "serial_type",
@@ -152,7 +163,9 @@ def test_run_mode_has_a_name_for_each_field():
 # the argument parser
 
 
-def test_parser_error_prints_the_usage_and_exits_with_2(capsys):
+def test_parser_error_prints_the_usage_and_exits_with_2(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     parser = se.env.SeArgumentParser(prog="prog")
 
     with pytest.raises(SystemExit) as exit_:
@@ -185,7 +198,9 @@ def test_parser_error_prints_the_usage_and_exits_with_2(capsys):
         ),
     ],
 )
-def test_commands_are_split_per_command_and_argument(get_args, value, expected):
+def test_commands_are_split_per_command_and_argument(
+    get_args: Callable[..., Any], value: str, expected: list[list[str]]
+) -> None:
     args, _ = get_args("-c", value, "-s", "1")
 
     assert args.commands == expected
@@ -206,7 +221,9 @@ def test_commands_are_split_per_command_and_argument(get_args, value, expected):
         pytest.param("0a b", "0a b", id="space"),
     ],
 )
-def test_invalid_commands_are_rejected(usage_error, value, bad):
+def test_invalid_commands_are_rejected(
+    usage_error: Callable[..., Any], value: str, bad: str
+) -> None:
     message = usage_error("-c", value, "-s", "1")
 
     assert message == f"argument -c: Invalid command: {bad}\n"
@@ -221,7 +238,9 @@ def test_invalid_commands_are_rejected(usage_error, value, bad):
         pytest.param("1,2,3", ["1", "2", "3"], id="three"),
     ],
 )
-def test_slaves_are_a_list_of_ids(get_args, value, expected):
+def test_slaves_are_a_list_of_ids(
+    get_args: Callable[..., Any], value: str, expected: list[str]
+) -> None:
     args, _ = get_args("-s", value)
 
     assert args.slaves == expected
@@ -238,46 +257,58 @@ def test_slaves_are_a_list_of_ids(get_args, value, expected):
         pytest.param("1,g", "g", id="second-bad"),
     ],
 )
-def test_invalid_slaves_are_rejected(usage_error, value, bad):
+def test_invalid_slaves_are_rejected(
+    usage_error: Callable[..., Any], value: str, bad: str
+) -> None:
     message = usage_error("-s", value)
 
     assert message == f"argument -s: Invalid slave ID: {bad}\n"
 
 
 @pytest.mark.parametrize("value", ["2", "4"])
-def test_type_accepts_rs232_and_rs485(get_args, serial_port, value):
+def test_type_accepts_rs232_and_rs485(
+    get_args: Callable[..., Any], serial_port: str, value: str
+) -> None:
     args, _ = get_args("-t", value, serial_port)
 
     assert args.type == value
 
 
 @pytest.mark.parametrize("value", ["", "1", "3", "n", "N", "x", "24"])
-def test_type_rejects_other_values(usage_error, value):
+def test_type_rejects_other_values(
+    usage_error: Callable[..., Any], value: str
+) -> None:
     message = usage_error("-t", value)
 
     assert message.startswith("argument -t: invalid choice: ")
 
 
 @pytest.mark.parametrize("option", ["-p", "-n"])
-def test_options_of_other_versions_are_gone(usage_error, option):
+def test_options_of_other_versions_are_gone(
+    usage_error: Callable[..., Any], option: str
+) -> None:
     message = usage_error(option, "80")
 
     assert message == f"unrecognized arguments: {option}\n"
 
 
-def test_baudrate_must_be_a_number(usage_error):
+def test_baudrate_must_be_a_number(usage_error: Callable[..., Any]) -> None:
     message = usage_error("-b", "fast")
 
     assert "argument -b: invalid int value: 'fast'" in message
 
 
-def test_unknown_option_is_a_usage_error(usage_error):
+def test_unknown_option_is_a_usage_error(
+    usage_error: Callable[..., Any],
+) -> None:
     message = usage_error("--no-such-option")
 
     assert message == "unrecognized arguments: --no-such-option\n"
 
 
-def test_only_one_datasource_is_accepted(usage_error):
+def test_only_one_datasource_is_accepted(
+    usage_error: Callable[..., Any],
+) -> None:
     message = usage_error("one.rec", "two.rec")
 
     assert message == "unrecognized arguments: two.rec\n"
@@ -286,7 +317,9 @@ def test_only_one_datasource_is_accepted(usage_error):
 # logging
 
 
-def test_logs_to_stderr_by_default(get_args, capsys):
+def test_logs_to_stderr_by_default(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     get_args("-v")
 
     captured = capsys.readouterr()
@@ -294,7 +327,9 @@ def test_logs_to_stderr_by_default(get_args, capsys):
     assert not captured.out
 
 
-def test_logs_to_stderr_when_asked(get_args, capsys):
+def test_logs_to_stderr_when_asked(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     get_args("-v", "-d", "stderr")
 
     captured = capsys.readouterr()
@@ -302,7 +337,9 @@ def test_logs_to_stderr_when_asked(get_args, capsys):
     assert not captured.out
 
 
-def test_logs_to_stdout_when_asked(get_args, capsys):
+def test_logs_to_stdout_when_asked(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     get_args("-v", "-d", "stdout")
 
     captured = capsys.readouterr()
@@ -310,10 +347,12 @@ def test_logs_to_stdout_when_asked(get_args, capsys):
     assert not captured.err
 
 
-def test_logs_to_syslog_when_asked(get_args, monkeypatch):
+def test_logs_to_syslog_when_asked(
+    get_args: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     created = []
 
-    def fake_syslog_handler(*args, **kwargs):
+    def fake_syslog_handler(*args: Any, **kwargs: Any) -> logging.NullHandler:
         handler = logging.NullHandler()
         created.append((args, kwargs, handler))
         return handler
@@ -329,7 +368,9 @@ def test_logs_to_syslog_when_asked(get_args, monkeypatch):
     assert handler.format(record) == "hello"
 
 
-def test_logs_to_a_file_with_a_timestamp(get_args, workdir):
+def test_logs_to_a_file_with_a_timestamp(
+    get_args: Callable[..., Any], workdir: Path
+) -> None:
     get_args("-v", "-d", "semonitor.log")
 
     lines = (workdir / "semonitor.log").read_text().splitlines()
@@ -346,8 +387,12 @@ def test_logs_to_a_file_with_a_timestamp(get_args, workdir):
     ],
 )
 def test_log_file_is_truncated_unless_appending(
-    get_args, workdir, capsys, options, expected
-):
+    get_args: Callable[..., Any],
+    workdir: Path,
+    capsys: pytest.CaptureFixture[str],
+    options: list[str],
+    expected: str,
+) -> None:
     logfile = workdir / "semonitor.log"
     logfile.write_text("old\n")
 
@@ -357,7 +402,9 @@ def test_log_file_is_truncated_unless_appending(
     assert not capsys.readouterr().err
 
 
-def test_log_file_is_appended_to_after_the_old_content(get_args, workdir):
+def test_log_file_is_appended_to_after_the_old_content(
+    get_args: Callable[..., Any], workdir: Path
+) -> None:
     logfile = workdir / "semonitor.log"
     logfile.write_text("old\n")
 
@@ -369,7 +416,9 @@ def test_log_file_is_appended_to_after_the_old_content(get_args, workdir):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #40")
-def test_empty_log_destination_is_a_usage_error(usage_error):
+def test_empty_log_destination_is_a_usage_error(
+    usage_error: Callable[..., Any],
+) -> None:
     message = usage_error("-d", "")
 
     assert message
@@ -387,21 +436,27 @@ def test_empty_log_destination_is_a_usage_error(usage_error):
         pytest.param(9, se.logutils.LOG_LEVEL_RAW, id="vvvvvvvvv"),
     ],
 )
-def test_verbosity_sets_the_log_level(get_args, count, level):
+def test_verbosity_sets_the_log_level(
+    get_args: Callable[..., Any], count: int, level: int
+) -> None:
     args, _ = get_args(*verbose_flags(count))
 
     assert args.verbose == count
     assert logging.getLogger().level == level
 
 
-def test_verbosity_can_be_split_over_options(get_args):
+def test_verbosity_can_be_split_over_options(
+    get_args: Callable[..., Any],
+) -> None:
     args, _ = get_args("-v", "-v", "-v")
 
     assert args.verbose == 3
     assert logging.getLogger().level == se.logutils.LOG_LEVEL_DATA
 
 
-def test_log_levels_get_more_verbose_with_each_v(get_args):
+def test_log_levels_get_more_verbose_with_each_v(
+    get_args: Callable[..., Any],
+) -> None:
     levels = []
     for count in range(5):
         get_args(*verbose_flags(count))
@@ -411,13 +466,17 @@ def test_log_levels_get_more_verbose_with_each_v(get_args):
     assert len(set(levels)) == len(levels)
 
 
-def test_nothing_is_dumped_without_verbose(get_args, capsys):
+def test_nothing_is_dumped_without_verbose(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     get_args("-c", "0a", "-s", "1")
 
     assert not capsys.readouterr().err
 
 
-def test_verbose_dumps_the_default_arguments(get_args, capsys):
+def test_verbose_dumps_the_default_arguments(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     get_args("-v")
 
     assert capsys.readouterr().err == (
@@ -437,7 +496,9 @@ def test_verbose_dumps_the_default_arguments(get_args, capsys):
     )
 
 
-def test_verbose_dumps_all_arguments_sorted_by_name(get_args, capsys):
+def test_verbose_dumps_all_arguments_sorted_by_name(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     get_args(
         *("-a", "-b", 9600, "-c", "0a,l10/0b", "-f", "-o", "out.json"),
         *("-r", "rec.bin", "-s", "7f", "-v", "-x", "-"),
@@ -460,7 +521,9 @@ def test_verbose_dumps_all_arguments_sorted_by_name(get_args, capsys):
     )
 
 
-def test_verbose_dumps_multiple_slaves(get_args, capsys):
+def test_verbose_dumps_multiple_slaves(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     get_args("-v", "-s", "7f,80,81")
 
     lines = capsys.readouterr().err.splitlines()
@@ -500,7 +563,12 @@ NON_SERIAL_MODES = [
 
 
 @pytest.mark.parametrize(("argv", "datasource", "expected"), NON_SERIAL_MODES)
-def test_mode_without_a_serial_device(get_args, argv, datasource, expected):
+def test_mode_without_a_serial_device(
+    get_args: Callable[..., Any],
+    argv: list[str],
+    datasource: str,
+    expected: se.env.RunMode,
+) -> None:
     args, mode = get_args(*argv)
 
     assert args.datasource == datasource
@@ -556,7 +624,12 @@ SERIAL_MODES = [
 
 
 @pytest.mark.parametrize(("argv", "expected"), SERIAL_MODES)
-def test_mode_with_a_serial_device(get_args, serial_port, argv, expected):
+def test_mode_with_a_serial_device(
+    get_args: Callable[..., Any],
+    serial_port: str,
+    argv: list[str],
+    expected: se.env.RunMode,
+) -> None:
     args, mode = get_args(*(a.format(port=serial_port) for a in argv))
 
     assert args.datasource == serial_port
@@ -564,7 +637,9 @@ def test_mode_with_a_serial_device(get_args, serial_port, argv, expected):
 
 
 @pytest.mark.parametrize("serial_type", ["2", "4"])
-def test_serial_device_with_its_type(get_args, serial_port, serial_type):
+def test_serial_device_with_its_type(
+    get_args: Callable[..., Any], serial_port: str, serial_type: str
+) -> None:
     _args, mode = get_args("-t", serial_type, serial_port)
 
     assert mode.serial_device
@@ -573,15 +648,17 @@ def test_serial_device_with_its_type(get_args, serial_port, serial_type):
 
 
 def test_serial_device_is_followed_with_the_follow_option(
-    get_args, serial_port
-):
+    get_args: Callable[..., Any], serial_port: str
+) -> None:
     _args, mode = get_args("-f", "-t", "4", serial_port)
 
     assert mode.following
 
 
 @pytest.mark.usefixtures("serial_port")
-def test_unknown_device_is_not_a_serial_device(get_args):
+def test_unknown_device_is_not_a_serial_device(
+    get_args: Callable[..., Any],
+) -> None:
     args, mode = get_args("/dev/ttyNOPE")
 
     assert args.datasource == "/dev/ttyNOPE"
@@ -594,8 +671,12 @@ def test_unknown_device_is_not_a_serial_device(get_args):
     [("/dev/ttyUSB0", True), ("/dev/ttyS9", True), ("/dev/ttyUSB1", False)],
 )
 def test_a_listed_port_is_a_serial_device_with_either_kind_of_listing(
-    get_args, monkeypatch, name, expected
-):
+    get_args: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    *,
+    expected: bool,
+) -> None:
     listed = [
         serial.tools.list_ports_common.ListPortInfo(
             "/dev/ttyUSB0", skip_link_detection=True
@@ -609,21 +690,27 @@ def test_a_listed_port_is_a_serial_device_with_either_kind_of_listing(
     assert mode.serial_device is expected
 
 
-def test_only_the_device_name_of_a_port_counts(get_args):
+def test_only_the_device_name_of_a_port_counts(
+    get_args: Callable[..., Any],
+) -> None:
     args, mode = get_args("description")
 
     assert args.datasource == "description"
     assert mode == run_mode()
 
 
-def test_a_port_that_is_not_listed_is_not_a_serial_device(usage_error):
+def test_a_port_that_is_not_listed_is_not_a_serial_device(
+    usage_error: Callable[..., Any],
+) -> None:
     message = usage_error("-t", "4", "/dev/ttyUSB0")
 
     assert message == f"/dev/ttyUSB0{NOT_SERIAL}{ONLY_SERIAL}\n"
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #12")
-def test_rs232_mode_is_not_passive(get_args, serial_port):
+def test_rs232_mode_is_not_passive(
+    get_args: Callable[..., Any], serial_port: str
+) -> None:
     _args, mode = get_args("-t", "2", serial_port)
 
     assert not mode.passive_mode
@@ -631,7 +718,9 @@ def test_rs232_mode_is_not_passive(get_args, serial_port):
 
 @pytest.mark.xfail(strict=True, reason="Issue #39")
 @pytest.mark.parametrize("serial_type", ["2", "4"])
-def test_serial_device_is_followed(get_args, serial_port, serial_type):
+def test_serial_device_is_followed(
+    get_args: Callable[..., Any], serial_port: str, serial_type: str
+) -> None:
     _args, mode = get_args("-t", serial_type, serial_port)
 
     assert mode.following
@@ -681,7 +770,9 @@ def test_serial_device_is_followed(get_args, serial_port, serial_type):
         ),
     ],
 )
-def test_invalid_combinations_are_usage_errors(usage_error, argv, message):
+def test_invalid_combinations_are_usage_errors(
+    usage_error: Callable[..., Any], argv: list[str], message: str
+) -> None:
     assert usage_error(*argv) == f"{message}\n"
 
 
@@ -714,8 +805,11 @@ def test_invalid_combinations_are_usage_errors(usage_error, argv, message):
     ],
 )
 def test_invalid_serial_combinations_are_usage_errors(
-    usage_error, serial_port, argv, message
-):
+    usage_error: Callable[..., Any],
+    serial_port: str,
+    argv: list[str],
+    message: str,
+) -> None:
     argv = [a.format(port=serial_port) for a in argv]
 
     assert usage_error(*argv) == f"{message}\n"
@@ -743,7 +837,9 @@ def test_invalid_serial_combinations_are_usage_errors(
         ),
     ],
 )
-def test_semonitor_exits_with_2_on_bad_arguments(run_semonitor, argv, message):
+def test_semonitor_exits_with_2_on_bad_arguments(
+    run_semonitor: Callable[..., Any], argv: list[str], message: str
+) -> None:
     result = run_semonitor(*argv)
 
     assert result.returncode == 2
@@ -780,8 +876,11 @@ HELP_FRAGMENTS = [
 
 @pytest.mark.parametrize("fragment", HELP_FRAGMENTS)
 def test_help_lists_every_option_with_its_help_text(
-    get_args, capsys, monkeypatch, fragment
-):
+    get_args: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    fragment: str,
+) -> None:
     monkeypatch.setenv("COLUMNS", "80")
 
     with pytest.raises(SystemExit) as exit_:
@@ -792,8 +891,10 @@ def test_help_lists_every_option_with_its_help_text(
 
 
 def test_help_starts_the_description_on_its_own_line(
-    get_args, capsys, monkeypatch
-):
+    get_args: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("COLUMNS", "80")
 
     with pytest.raises(SystemExit):
@@ -809,7 +910,11 @@ def test_help_starts_the_description_on_its_own_line(
 # the log destinations and the data source
 
 
-def test_logs_to_stdout_not_to_a_file_named_stdout(get_args, workdir, capsys):
+def test_logs_to_stdout_not_to_a_file_named_stdout(
+    get_args: Callable[..., Any],
+    workdir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     get_args("-v", "-d", "stdout")
 
     captured = capsys.readouterr()
@@ -819,7 +924,11 @@ def test_logs_to_stdout_not_to_a_file_named_stdout(get_args, workdir, capsys):
 
 
 @pytest.mark.parametrize("argv", [[], ["stdin"]], ids=["default", "name"])
-def test_stdin_is_never_looked_up_as_a_serial_port(get_args, monkeypatch, argv):
+def test_stdin_is_never_looked_up_as_a_serial_port(
+    get_args: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+) -> None:
     monkeypatch.setattr(
         serial.tools.list_ports, "comports", lambda: [("stdin", "d", "h")]
     )
@@ -833,7 +942,9 @@ def test_stdin_is_never_looked_up_as_a_serial_port(get_args, monkeypatch, argv):
 # the state of a serial device
 
 
-def test_serial_device_sets_following_on_the_arguments(get_args, serial_port):
+def test_serial_device_sets_following_on_the_arguments(
+    get_args: Callable[..., Any], serial_port: str
+) -> None:
     args, _ = get_args("-t", "4", serial_port)
 
     assert args.following is True

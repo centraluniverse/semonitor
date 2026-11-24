@@ -9,9 +9,13 @@ import threading
 import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 SCRIPT = Path(__file__).resolve().parent.parent / "utilities" / "se2influx.py"
 # The time of the fixed_now fixture, as it is in the names of the archives.
@@ -19,92 +23,96 @@ FIXED_NOW_STAMP = "20160101123000"
 
 
 class FakeInfluxClient:
-    instances: ClassVar[list] = []
-    databases: ClassVar[list] = []
+    instances: ClassVar[list[FakeInfluxClient]] = []
+    databases: ClassVar[list[Any]] = []
     list_error = None
     create_error = None
-    write_error = None
+    write_error: Exception | None = None
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         self.kwargs = kwargs
-        self.created = []
-        self.written = []
+        self.created: list[Any] = []
+        self.written: list[Any] = []
         FakeInfluxClient.instances.append(self)
 
-    def get_list_database(self):
+    def get_list_database(self) -> list[dict[str, str]]:
         if FakeInfluxClient.list_error:
             raise FakeInfluxClient.list_error
         return [{"name": name} for name in FakeInfluxClient.databases]
 
-    def create_database(self, name):
+    def create_database(self, name: str) -> None:
         if FakeInfluxClient.create_error:
             raise FakeInfluxClient.create_error
         self.created.append(name)
 
-    def write_points(self, points):
+    def write_points(
+        self, points: list[dict[str, dict[str, Any] | str]]
+    ) -> None:
         if FakeInfluxClient.write_error:
             raise FakeInfluxClient.write_error
         self.written.append(points)
 
 
 class FakeQueue:
-    def __init__(self, *items):
+    def __init__(self, *items: str) -> None:
         self.items = list(items)
 
-    def get(self, *_args, **_kwargs):
+    def get(self, *_args: int, **_kwargs: Any) -> str:
         if not self.items:
             raise queue.Empty
         return self.items.pop(0)
 
-    def put(self, item):
+    def put(self, item: Any) -> None:
         self.items.append(item)
 
-    def qsize(self):
+    def qsize(self) -> int:
         return len(self.items)
 
 
 class FakeClock:
-    def __init__(self, step):
+    def __init__(self, step: int) -> None:
         self.now = 0
         self.step = step
 
-    def time(self):
+    def time(self) -> int:
         value = self.now
         self.now += self.step
         return value
 
-    def sleep(self, seconds):
+    def sleep(self, seconds: Any) -> None:
         pass
 
 
 @pytest.fixture
-def se(monkeypatch):
+def se(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     FakeInfluxClient.instances = []
     FakeInfluxClient.databases = ["semonitor"]
     FakeInfluxClient.list_error = None
     FakeInfluxClient.create_error = None
     FakeInfluxClient.write_error = None
-    influxdb = types.ModuleType("influxdb")
+    influxdb: Any = types.ModuleType("influxdb")
     influxdb.InfluxDBClient = FakeInfluxClient
     monkeypatch.setitem(sys.modules, "influxdb", influxdb)
     spec = importlib.util.spec_from_file_location(
         "se2influx_under_test", SCRIPT
     )
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 @pytest.fixture
-def make(se):
+def make(se: types.ModuleType) -> Callable[..., Any]:
     def create(
-        queue_size=100,
-        log_path=None,
-        max_log_size=0,
-        local_tz="UTC",
-        stat_timer_secs=None,
-        **params,
-    ):
+        queue_size: int = 100,
+        log_path: str | None = None,
+        max_log_size: int = 0,
+        local_tz: str | None = "UTC",
+        stat_timer_secs: int | None = None,
+        **params: Any,
+    ) -> Any:
         values = {
             "host": "influx.lan",
             "port": 8086,
@@ -131,7 +139,7 @@ def make(se):
 
 
 @pytest.fixture
-def messages(caplog):
+def messages(caplog: pytest.LogCaptureFixture) -> Callable[..., Any]:
     caplog.set_level(logging.DEBUG)
     # The formatter adds the traceback of a logged exception to the message.
     formatter = logging.Formatter("%(message)s")
@@ -142,17 +150,17 @@ def messages(caplog):
     ]
 
 
-def device(**attrs):
+def device(**attrs: Any) -> dict[str, Any]:
     return {"Date": "2016-01-01", "Time": "12:37:48", **attrs}
 
 
-def line(**sections):
-    data = {"events": {}, "inverters": {}, "optimizers": {}}
+def line(**sections: Any) -> str:
+    data: dict[str, Any] = {"events": {}, "inverters": {}, "optimizers": {}}
     data.update(sections)
     return json.dumps(data) + "\n"
 
 
-def run_writer(obj, *lines):
+def run_writer(obj: Any, *lines: str) -> FakeInfluxClient:
     obj.writer_queue = FakeQueue(*lines)
     obj.shutdown.set()
     obj.writer()
@@ -163,7 +171,9 @@ def run_writer(obj, *lines):
 # --- InfluxParams and the exceptions -----------------------------------------
 
 
-def test_influx_params_are_the_arguments_of_the_influx_client(se):
+def test_influx_params_are_the_arguments_of_the_influx_client(
+    se: types.ModuleType,
+) -> None:
     arguments = ("h", 1, "u", "p", "d", True, False, 5, 2, True, 4)
 
     params = se.InfluxParams(*arguments)
@@ -183,25 +193,27 @@ def test_influx_params_are_the_arguments_of_the_influx_client(se):
     }
 
 
-def test_the_exceptions_are_exceptions(se):
+def test_the_exceptions_are_exceptions(se: types.ModuleType) -> None:
     assert issubclass(se.DateError, Exception)
 
 
 # --- constructor -------------------------------------------------------------
 
 
-def test_the_queues_are_limited_to_the_queue_size(make):
+def test_the_queues_are_limited_to_the_queue_size(
+    make: Callable[..., Any],
+) -> None:
     obj = make(queue_size=7)
 
     assert obj.writer_queue.maxsize == 7
     assert obj.logger_queue.maxsize == 7
 
 
-def test_the_shutdown_flag_starts_cleared(make):
+def test_the_shutdown_flag_starts_cleared(make: Callable[..., Any]) -> None:
     assert not make().shutdown.is_set()
 
 
-def test_the_given_timezone_is_used(make):
+def test_the_given_timezone_is_used(make: Callable[..., Any]) -> None:
     obj = make(local_tz="Europe/Amsterdam")
 
     assert obj.local_tz.utcoffset(
@@ -212,7 +224,9 @@ def test_the_given_timezone_is_used(make):
     ) == timedelta(hours=1)
 
 
-def test_without_a_timezone_the_timezone_of_the_machine_is_used(make):
+def test_without_a_timezone_the_timezone_of_the_machine_is_used(
+    make: Callable[..., Any],
+) -> None:
     obj = make(local_tz=None)
 
     # TZ is UTC0 in the tests
@@ -221,14 +235,16 @@ def test_without_a_timezone_the_timezone_of_the_machine_is_used(make):
     ) == timedelta(0)
 
 
-def test_an_unknown_timezone_ends_the_program_with_a_message(make):
+def test_an_unknown_timezone_ends_the_program_with_a_message(
+    make: Callable[..., Any],
+) -> None:
     with pytest.raises(SystemExit) as exit_:
         make(local_tz="Nowhere/Land")
 
     assert "Nowhere/Land" in str(exit_.value.code)
 
 
-def test_the_settings_are_kept(make):
+def test_the_settings_are_kept(make: Callable[..., Any]) -> None:
     obj = make(log_path="x.log", max_log_size=5, stat_timer_secs=9, host="h")
 
     assert obj.log_path == "x.log"
@@ -252,14 +268,16 @@ def test_the_settings_are_kept(make):
     ],
 )
 def test_the_inverter_time_is_converted_from_its_timezone_to_utc(
-    make, tz, date, time_, expected
-):
+    make: Callable[..., Any], tz: str, date: str, time_: str, expected: str
+) -> None:
     obj = make(local_tz=tz)
 
     assert obj.pop_utc_date({"Date": date, "Time": time_}) == expected
 
 
-def test_the_date_and_time_are_removed_from_the_data(make):
+def test_the_date_and_time_are_removed_from_the_data(
+    make: Callable[..., Any],
+) -> None:
     data = device(Pac=1)
 
     make().pop_utc_date(data)
@@ -278,13 +296,20 @@ def test_the_date_and_time_are_removed_from_the_data(make):
         (None, None),
     ],
 )
-def test_a_date_that_cannot_be_read_is_a_date_error(se, make, date, time_):
+def test_a_date_that_cannot_be_read_is_a_date_error(
+    se: types.ModuleType,
+    make: Callable[..., Any],
+    date: str | None,
+    time_: str | None,
+) -> None:
     with pytest.raises(se.DateError):
         make().pop_utc_date({"Date": date, "Time": time_})
 
 
 @pytest.mark.parametrize("missing", ["Date", "Time"])
-def test_a_missing_date_or_time_is_a_key_error(make, missing):
+def test_a_missing_date_or_time_is_a_key_error(
+    make: Callable[..., Any], missing: str
+) -> None:
     data = device()
     del data[missing]
 
@@ -292,7 +317,9 @@ def test_a_missing_date_or_time_is_a_key_error(make, missing):
         make().pop_utc_date(data)
 
 
-def test_the_date_error_keeps_the_cause(se, make):
+def test_the_date_error_keeps_the_cause(
+    se: types.ModuleType, make: Callable[..., Any]
+) -> None:
     with pytest.raises(se.DateError) as error:
         make().pop_utc_date({"Date": "x", "Time": "y"})
 
@@ -302,7 +329,9 @@ def test_the_date_error_keeps_the_cause(se, make):
 # --- writer: the database ----------------------------------------------------
 
 
-def test_the_client_is_made_from_the_parameters(make):
+def test_the_client_is_made_from_the_parameters(
+    make: Callable[..., Any],
+) -> None:
     client = run_writer(make(host="db", port=9, use_udp=True))
 
     assert client.kwargs == {
@@ -320,13 +349,17 @@ def test_the_client_is_made_from_the_parameters(make):
     }
 
 
-def test_an_existing_database_is_not_created_again(make):
+def test_an_existing_database_is_not_created_again(
+    make: Callable[..., Any],
+) -> None:
     FakeInfluxClient.databases = ["other", "semonitor"]
 
     assert run_writer(make()).created == []
 
 
-def test_a_missing_database_is_created(make, messages):
+def test_a_missing_database_is_created(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     FakeInfluxClient.databases = ["other"]
 
     client = run_writer(make(database="solar"))
@@ -337,8 +370,8 @@ def test_a_missing_database_is_created(make, messages):
 
 @pytest.mark.parametrize("failing", ["list_error", "create_error"])
 def test_a_database_that_cannot_be_reached_ends_the_writer_with_an_error(
-    make, messages, failing
-):
+    make: Callable[..., Any], messages: Callable[..., Any], failing: str
+) -> None:
     FakeInfluxClient.databases = []
     setattr(FakeInfluxClient, failing, OSError("no route to host"))
     obj = make()
@@ -356,7 +389,9 @@ def test_a_database_that_cannot_be_reached_ends_the_writer_with_an_error(
 # --- writer: the points ------------------------------------------------------
 
 
-def test_an_inverter_becomes_a_point_with_its_serial_as_tag(make):
+def test_an_inverter_becomes_a_point_with_its_serial_as_tag(
+    make: Callable[..., Any],
+) -> None:
     client = run_writer(
         make(), line(inverters={"7F104920": device(Pac=1.5, Vac=240)})
     )
@@ -373,7 +408,9 @@ def test_an_inverter_becomes_a_point_with_its_serial_as_tag(make):
     ]
 
 
-def test_inverters_and_optimizers_are_written_in_one_call(make):
+def test_inverters_and_optimizers_are_written_in_one_call(
+    make: Callable[..., Any],
+) -> None:
     client = run_writer(
         make(),
         line(
@@ -388,7 +425,7 @@ def test_inverters_and_optimizers_are_written_in_one_call(make):
     ]
 
 
-def test_every_line_is_written(make):
+def test_every_line_is_written(make: Callable[..., Any]) -> None:
     client = run_writer(
         make(),
         line(inverters={"I1": device(Pac=1)}),
@@ -398,17 +435,19 @@ def test_every_line_is_written(make):
     assert [call[0]["fields"]["Pac"] for call in client.written] == [1, 2]
 
 
-def test_events_are_not_written(make):
+def test_events_are_not_written(make: Callable[..., Any]) -> None:
     client = run_writer(make(), line(events={"I1": device(Type=1)}))
 
     assert client.written == []
 
 
-def test_a_line_without_devices_writes_nothing(make):
+def test_a_line_without_devices_writes_nothing(
+    make: Callable[..., Any],
+) -> None:
     assert run_writer(make(), line()).written == []
 
 
-def test_nan_fields_are_left_out(make):
+def test_nan_fields_are_left_out(make: Callable[..., Any]) -> None:
     client = run_writer(
         make(), line(inverters={"I1": device(Pac=1.5, Temp=float("nan"))})
     )
@@ -416,7 +455,7 @@ def test_nan_fields_are_left_out(make):
     assert client.written[0][0]["fields"] == {"Pac": 1.5}
 
 
-def test_only_nan_floats_are_left_out(make):
+def test_only_nan_floats_are_left_out(make: Callable[..., Any]) -> None:
     client = run_writer(
         make(),
         line(
@@ -435,7 +474,9 @@ def test_only_nan_floats_are_left_out(make):
     }
 
 
-def test_the_time_zone_of_the_inverter_is_applied(make):
+def test_the_time_zone_of_the_inverter_is_applied(
+    make: Callable[..., Any],
+) -> None:
     client = run_writer(
         make(local_tz="Europe/Amsterdam"),
         line(inverters={"I1": device(Pac=1)}),
@@ -444,7 +485,9 @@ def test_the_time_zone_of_the_inverter_is_applied(make):
     assert client.written[0][0]["time"] == "2016-01-01T11:37:48Z"
 
 
-def test_bad_json_is_logged_and_the_next_line_is_still_written(make, messages):
+def test_bad_json_is_logged_and_the_next_line_is_still_written(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     client = run_writer(
         make(), "this is not json\n", line(inverters={"I1": device(Pac=1)})
     )
@@ -453,21 +496,27 @@ def test_bad_json_is_logged_and_the_next_line_is_still_written(make, messages):
     assert any("this is not json" in m for m in messages(logging.ERROR))
 
 
-def test_json_without_inverters_or_optimizers_is_logged(make, messages):
+def test_json_without_inverters_or_optimizers_is_logged(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     client = run_writer(make(), json.dumps({"events": {}}) + "\n")
 
     assert client.written == []
     assert any("missing required fields" in m for m in messages(logging.ERROR))
 
 
-def test_a_device_without_a_date_is_logged_and_not_written(make, messages):
+def test_a_device_without_a_date_is_logged_and_not_written(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     client = run_writer(make(), line(inverters={"I1": {"Pac": 1}}))
 
     assert client.written == []
     assert messages(logging.ERROR)
 
 
-def test_a_device_with_a_bad_date_is_logged_and_not_written(make, messages):
+def test_a_device_with_a_bad_date_is_logged_and_not_written(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     bad = {"Date": "yesterday", "Time": "12:00:00", "Pac": 1}
 
     client = run_writer(make(), line(inverters={"I1": bad}))
@@ -476,7 +525,9 @@ def test_a_device_with_a_bad_date_is_logged_and_not_written(make, messages):
     assert any("converting dates" in m for m in messages(logging.ERROR))
 
 
-def test_a_failing_write_is_logged_and_the_next_line_is_tried(make, messages):
+def test_a_failing_write_is_logged_and_the_next_line_is_tried(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     obj = make()
     obj.writer_queue = FakeQueue(
         line(inverters={"I1": device(Pac=1)}),
@@ -492,12 +543,14 @@ def test_a_failing_write_is_logged_and_the_next_line_is_tried(make, messages):
     assert all("database is down" in m for m in messages(logging.ERROR))
 
 
-def test_the_writer_keeps_running_while_there_is_no_shutdown(make):
+def test_the_writer_keeps_running_while_there_is_no_shutdown(
+    make: Callable[..., Any],
+) -> None:
     obj = make()
     obj.writer_queue = FakeQueue()
-    calls: ClassVar[list] = []
+    calls: list[Any] = []
 
-    def get(timeout=None):
+    def get(timeout: int | None = None) -> None:
         calls.append(timeout)
         if len(calls) == 3:
             obj.shutdown.set()
@@ -514,8 +567,11 @@ def test_the_writer_keeps_running_while_there_is_no_shutdown(make):
 
 
 def test_the_number_of_points_is_logged_every_stat_timer_secs(
-    se, make, monkeypatch, messages
-):
+    se: types.ModuleType,
+    make: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    messages: Callable[..., Any],
+) -> None:
     clock = FakeClock(step=6)
     monkeypatch.setattr(se, "time", clock)
     obj = make(stat_timer_secs=10)
@@ -531,8 +587,11 @@ def test_the_number_of_points_is_logged_every_stat_timer_secs(
 
 
 def test_without_a_stat_timer_the_number_of_points_is_not_logged(
-    se, make, monkeypatch, messages
-):
+    se: types.ModuleType,
+    make: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    messages: Callable[..., Any],
+) -> None:
     monkeypatch.setattr(se, "time", FakeClock(step=1000))
 
     run_writer(make(), *[line(inverters={"I1": device(Pac=1)})] * 3)
@@ -543,13 +602,15 @@ def test_without_a_stat_timer_the_number_of_points_is_not_logged(
 # --- logger ------------------------------------------------------------------
 
 
-def run_logger(obj, *lines):
+def run_logger(obj: Any, *lines: str) -> None:
     obj.logger_queue = FakeQueue(*lines)
     obj.shutdown.set()
     obj.logger()
 
 
-def test_the_logger_writes_every_line_unchanged(make, workdir):
+def test_the_logger_writes_every_line_unchanged(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     log = workdir / "semonitor.log"
 
     run_logger(make(log_path=str(log)), '{"a": 1}\n', '{"b": 2}\n')
@@ -557,7 +618,9 @@ def test_the_logger_writes_every_line_unchanged(make, workdir):
     assert log.read_text() == '{"a": 1}\n{"b": 2}\n'
 
 
-def test_the_logger_extends_an_existing_log(make, workdir):
+def test_the_logger_extends_an_existing_log(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     log = workdir / "semonitor.log"
     log.write_text("earlier\n")
 
@@ -566,16 +629,19 @@ def test_the_logger_extends_an_existing_log(make, workdir):
     assert log.read_text() == "earlier\nlater\n"
 
 
-def test_the_logger_flushes_each_line(make, workdir):
+def test_the_logger_flushes_each_line(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     log = workdir / "semonitor.log"
     obj = make(log_path=str(log))
-    seen: ClassVar[list] = []
+    seen: list[Any] = []
     obj.logger_queue = FakeQueue("one\n", "two\n")
     original_get = obj.logger_queue.get
 
-    def get(timeout=None):
+    def get(timeout: int | None = None) -> str:
         seen.append(log.read_text() if log.exists() else None)
-        return original_get(timeout)
+        line: str = original_get(timeout)
+        return line
 
     obj.logger_queue.get = get
     obj.shutdown.set()
@@ -586,14 +652,16 @@ def test_the_logger_flushes_each_line(make, workdir):
 
 
 def test_a_log_that_cannot_be_opened_is_logged_and_ends_the_logger(
-    make, workdir, messages
-):
+    make: Callable[..., Any], workdir: Path, messages: Callable[..., Any]
+) -> None:
     run_logger(make(log_path=str(workdir / "missing" / "semonitor.log")), "x\n")
 
     assert any("Error opening" in m for m in messages(logging.ERROR))
 
 
-def test_the_logger_does_not_rotate_without_a_maximum_size(make, workdir):
+def test_the_logger_does_not_rotate_without_a_maximum_size(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     log = workdir / "semonitor.log"
 
     run_logger(make(log_path=str(log), max_log_size=0), "x" * 5000 + "\n")
@@ -601,7 +669,9 @@ def test_the_logger_does_not_rotate_without_a_maximum_size(make, workdir):
     assert [path.name for path in workdir.iterdir()] == ["semonitor.log"]
 
 
-def test_the_logger_does_not_rotate_below_the_maximum_size(make, workdir):
+def test_the_logger_does_not_rotate_below_the_maximum_size(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     log = workdir / "semonitor.log"
 
     run_logger(make(log_path=str(log), max_log_size=100), "x" * 10 + "\n")
@@ -610,10 +680,10 @@ def test_the_logger_does_not_rotate_below_the_maximum_size(make, workdir):
 
 
 @pytest.fixture
-def fixed_now(se, monkeypatch):
-    class FixedDatetime(se.datetime):
+def fixed_now(se: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    class FixedDatetime(datetime):
         @classmethod
-        def now(cls, *_args, **_kwargs):
+        def now(cls, *_args: Any, **_kwargs: Any) -> Any:
             return cls(2016, 1, 1, 12, 30, 0)
 
     monkeypatch.setattr(se, "datetime", FixedDatetime)
@@ -621,8 +691,8 @@ def fixed_now(se, monkeypatch):
 
 @pytest.mark.usefixtures("fixed_now")
 def test_a_log_over_the_maximum_size_is_compressed_and_started_again(
-    make, workdir
-):
+    make: Callable[..., Any], workdir: Path
+) -> None:
     log = workdir / "semonitor.log"
 
     run_logger(
@@ -637,12 +707,15 @@ def test_a_log_over_the_maximum_size_is_compressed_and_started_again(
 
 
 def test_rotation_failing_is_logged_and_the_logging_goes_on(
-    make, workdir, messages, monkeypatch
-):
+    make: Callable[..., Any],
+    workdir: Path,
+    messages: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     log = workdir / "semonitor.log"
     obj = make(log_path=str(log), max_log_size=1)
 
-    def broken():
+    def broken() -> None:
         msg = "disk full"
         raise OSError(msg)
 
@@ -670,8 +743,8 @@ def test_rotation_failing_is_logged_and_the_logging_goes_on(
 )
 @pytest.mark.usefixtures("fixed_now")
 def test_the_archive_is_named_after_the_log_with_the_time_before_the_extension(
-    make, workdir, name, archive
-):
+    make: Callable[..., Any], workdir: Path, name: str, archive: str
+) -> None:
     log = workdir / name
     log.write_text("content\n")
 
@@ -684,7 +757,9 @@ def test_the_archive_is_named_after_the_log_with_the_time_before_the_extension(
 
 @pytest.mark.usefixtures("fixed_now")
 @pytest.mark.xfail(strict=True, reason="Issue #28")
-def test_a_dot_in_the_directory_is_not_taken_for_an_extension(make, workdir):
+def test_a_dot_in_the_directory_is_not_taken_for_an_extension(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     directory = workdir / "var.log.d"
     directory.mkdir()
     log = directory / "semonitor"
@@ -696,7 +771,9 @@ def test_a_dot_in_the_directory_is_not_taken_for_an_extension(make, workdir):
 
 
 @pytest.mark.usefixtures("fixed_now")
-def test_rotating_a_log_that_does_not_exist_is_an_error(make, workdir):
+def test_rotating_a_log_that_does_not_exist_is_an_error(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     with pytest.raises(FileNotFoundError):
         make(log_path=str(workdir / "missing.log")).rotate_log()
 
@@ -705,15 +782,17 @@ def test_rotating_a_log_that_does_not_exist_is_an_error(make, workdir):
 
 
 @pytest.fixture
-def no_sleep(se, monkeypatch):
+def no_sleep(se: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(se.time, "sleep", lambda _seconds: None)
 
 
-def test_run_starts_the_reader_and_writer_and_waits_for_them(make, messages):
+def test_run_starts_the_reader_and_writer_and_waits_for_them(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     obj = make()
     names = []
 
-    def record():
+    def record() -> None:
         names.append(threading.current_thread().name)
 
     obj.reader = obj.writer = record
@@ -725,10 +804,12 @@ def test_run_starts_the_reader_and_writer_and_waits_for_them(make, messages):
     assert "0 lines left in writer queue" in messages()
 
 
-def test_run_starts_the_logger_only_with_a_log_path(make, workdir):
+def test_run_starts_the_logger_only_with_a_log_path(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     names = []
 
-    def record():
+    def record() -> None:
         names.append(threading.current_thread().name)
 
     obj = make(log_path=str(workdir / "semonitor.log"))
@@ -740,7 +821,9 @@ def test_run_starts_the_logger_only_with_a_log_path(make, workdir):
 
 
 @pytest.mark.usefixtures("no_sleep")
-def test_run_shuts_down_when_a_thread_exits(make, messages):
+def test_run_shuts_down_when_a_thread_exits(
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     obj = make()
     obj.reader = lambda: None  # exits at once, so the run ends
     obj.writer = obj.shutdown.wait
@@ -751,7 +834,9 @@ def test_run_shuts_down_when_a_thread_exits(make, messages):
     assert "Thread for reader shut down" in messages(logging.WARNING)
 
 
-def test_the_reader_passes_each_line_on_to_the_queues(make, monkeypatch):
+def test_the_reader_passes_each_line_on_to_the_queues(
+    make: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     read_fd, write_fd = os.pipe()
     with os.fdopen(write_fd, "w") as write_end:
         write_end.write('{"a": 1}\n{"b": 2}\n')
@@ -768,8 +853,10 @@ def test_the_reader_passes_each_line_on_to_the_queues(make, monkeypatch):
 
 
 def test_the_reader_returns_at_shutdown_while_stdin_is_quiet(
-    make, se, monkeypatch
-):
+    make: Callable[..., Any],
+    se: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(se, "STDIN_TIMEOUT", 0)
     read_fd, write_fd = os.pipe()
     obj = make()
@@ -783,13 +870,15 @@ def test_the_reader_returns_at_shutdown_while_stdin_is_quiet(
 
 
 class UnreadableStdin:
-    def fileno(self):
+    def fileno(self) -> int:
         return -1  # select rejects a negative file descriptor
 
 
 def test_a_read_error_on_stdin_is_logged_and_the_reader_ends(
-    make, monkeypatch, messages
-):
+    make: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    messages: Callable[..., Any],
+) -> None:
     monkeypatch.setattr(sys, "stdin", UnreadableStdin())
 
     make().reader()
@@ -797,12 +886,14 @@ def test_a_read_error_on_stdin_is_logged_and_the_reader_ends(
     assert any("Error reading from stdin" in m for m in messages(logging.ERROR))
 
 
-def test_the_logger_keeps_waiting_while_its_queue_is_empty(make, workdir):
+def test_the_logger_keeps_waiting_while_its_queue_is_empty(
+    make: Callable[..., Any], workdir: Path
+) -> None:
     log = workdir / "semonitor.log"
     obj = make(log_path=str(log))
     calls = []
 
-    def get(timeout=None):
+    def get(timeout: int | None = None) -> str:
         calls.append(timeout)
         if len(calls) == 1:
             raise queue.Empty
@@ -821,8 +912,8 @@ def test_the_logger_keeps_waiting_while_its_queue_is_empty(make, workdir):
 
 
 def test_a_log_that_cannot_be_written_is_logged_and_ends_the_logger(
-    make, messages
-):
+    make: Callable[..., Any], messages: Callable[..., Any]
+) -> None:
     # the write is buffered, and the flush fails on a full disk
     run_logger(make(log_path="/dev/full"), "x\n")
 

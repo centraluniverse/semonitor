@@ -3,6 +3,7 @@ import json
 import runpy
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -10,7 +11,9 @@ CONVERSION = Path(__file__).resolve().parent.parent / "conversion"
 SCRIPT = CONVERSION / "se2csv.py"
 
 
-def run_se2csv(monkeypatch, *args, stdin=""):
+def run_se2csv(
+    monkeypatch: pytest.MonkeyPatch, *args: Path | str, stdin: str = ""
+) -> int:
     monkeypatch.syspath_prepend(str(CONVERSION))
     monkeypatch.delitem(sys.modules, "common", raising=False)
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
@@ -19,7 +22,7 @@ def run_se2csv(monkeypatch, *args, stdin=""):
     opened = []
     real_open = open
 
-    def tracking_open(*open_args, **open_kwargs):
+    def tracking_open(*open_args: Any, **open_kwargs: Any) -> Any:
         handle = real_open(*open_args, **open_kwargs)
         opened.append(handle)
         return handle
@@ -36,7 +39,7 @@ def run_se2csv(monkeypatch, *args, stdin=""):
     return code
 
 
-def inverter(ident, **extra):
+def inverter(ident: str, **extra: Any) -> dict[str, Any]:
     return {
         "Date": "2016-01-01",
         "ID": ident,
@@ -46,25 +49,29 @@ def inverter(ident, **extra):
     }
 
 
-def line(**sections):
-    data = {"events": {}, "inverters": {}, "optimizers": {}}
+def line(**sections: Any) -> str:
+    data: dict[str, Any] = {"events": {}, "inverters": {}, "optimizers": {}}
     data.update(sections)
     return json.dumps(data) + "\n"
 
 
-def normalized(text):
+def normalized(text: Any) -> Any:
     return ["".join(row.split()) for row in text.splitlines()]
 
 
 # --- command line ------------------------------------------------------------
 
 
-def test_prefix_is_required(monkeypatch, capsys):
+def test_prefix_is_required(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run_se2csv(monkeypatch) == 2
     assert "-p" in capsys.readouterr().err
 
 
-def test_help_describes_the_tool(monkeypatch, capsys):
+def test_help_describes_the_tool(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run_se2csv(monkeypatch, "-h") == 0
 
     out = capsys.readouterr().out
@@ -73,7 +80,11 @@ def test_help_describes_the_tool(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("option", ["-i", "-o", "-e"])
-def test_deprecated_options_are_refused(monkeypatch, capsys, option):
+def test_deprecated_options_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    option: str,
+) -> None:
     assert run_se2csv(monkeypatch, "-p", "out", option, "x") == 2
     assert "deprecated" in capsys.readouterr().err.lower()
 
@@ -81,7 +92,9 @@ def test_deprecated_options_are_refused(monkeypatch, capsys, option):
 # --- output ------------------------------------------------------------------
 
 
-def test_each_device_type_gets_its_own_file(workdir, monkeypatch):
+def test_each_device_type_gets_its_own_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(
         inverters={"I1": inverter("I1")},
         optimizers={
@@ -98,8 +111,8 @@ def test_each_device_type_gets_its_own_file(workdir, monkeypatch):
 
 
 def test_the_identifier_is_the_first_column_and_the_rest_is_sorted(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(inverters={"I1": inverter("I1")})
 
     run_se2csv(monkeypatch, "-p", "out", "-t", stdin=stdin)
@@ -110,7 +123,9 @@ def test_the_identifier_is_the_first_column_and_the_rest_is_sorted(
     ]
 
 
-def test_headers_are_only_written_on_request(workdir, monkeypatch):
+def test_headers_are_only_written_on_request(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(inverters={"I1": inverter("I1")})
 
     run_se2csv(monkeypatch, "-p", "out", stdin=stdin)
@@ -120,7 +135,9 @@ def test_headers_are_only_written_on_request(workdir, monkeypatch):
     ]
 
 
-def test_a_row_is_written_for_every_device_of_every_line(workdir, monkeypatch):
+def test_a_row_is_written_for_every_device_of_every_line(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(inverters={"I1": inverter("I1"), "I2": inverter("I2")})
     stdin += line(inverters={"I1": inverter("I1", Pac=2.5)})
 
@@ -132,7 +149,9 @@ def test_a_row_is_written_for_every_device_of_every_line(workdir, monkeypatch):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #29")
-def test_the_delimiter_can_be_changed(workdir, monkeypatch):
+def test_the_delimiter_can_be_changed(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(inverters={"I1": inverter("I1")})
 
     run_se2csv(monkeypatch, "-p", "out", "-d", ";", "-t", stdin=stdin)
@@ -142,7 +161,9 @@ def test_the_delimiter_can_be_changed(workdir, monkeypatch):
     )
 
 
-def test_the_prefix_may_contain_a_directory(workdir, monkeypatch):
+def test_the_prefix_may_contain_a_directory(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (workdir / "sub").mkdir()
 
     run_se2csv(
@@ -155,7 +176,9 @@ def test_the_prefix_may_contain_a_directory(workdir, monkeypatch):
     assert (workdir / "sub" / "site.inverters.csv").is_file()
 
 
-def test_the_file_is_overwritten_without_append(workdir, monkeypatch):
+def test_the_file_is_overwritten_without_append(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (workdir / "out.inverters.csv").write_text("old\n")
 
     run_se2csv(
@@ -165,7 +188,9 @@ def test_the_file_is_overwritten_without_append(workdir, monkeypatch):
     assert "old" not in (workdir / "out.inverters.csv").read_text()
 
 
-def test_the_file_is_extended_with_append(workdir, monkeypatch):
+def test_the_file_is_extended_with_append(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (workdir / "out.inverters.csv").write_text("old\n")
 
     run_se2csv(
@@ -182,31 +207,39 @@ def test_the_file_is_extended_with_append(workdir, monkeypatch):
     ]
 
 
-def test_no_input_creates_no_files(workdir, monkeypatch):
+def test_no_input_creates_no_files(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert run_se2csv(monkeypatch, "-p", "out", stdin="") == 0
 
     assert list(workdir.iterdir()) == []
 
 
-def test_lines_without_devices_create_no_files(workdir, monkeypatch):
+def test_lines_without_devices_create_no_files(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert run_se2csv(monkeypatch, "-p", "out", stdin=line() * 3) == 0
 
     assert list(workdir.iterdir()) == []
 
 
-def test_a_missing_input_file_is_an_error(monkeypatch, capsys):
+def test_a_missing_input_file_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run_se2csv(monkeypatch, "-p", "out", "missing.json") == 2
     assert "missing.json" in capsys.readouterr().err
 
 
-def test_invalid_json_is_an_error_not_a_silent_skip(monkeypatch):
+def test_invalid_json_is_an_error_not_a_silent_skip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     with pytest.raises(json.JSONDecodeError):
         run_se2csv(monkeypatch, "-p", "out", stdin="not json\n")
 
 
 def test_device_names_with_spaces_are_made_safe_for_file_names(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = line(
         **{"Unknown device": {"I 1": inverter("I 1")}},
     )
@@ -217,8 +250,8 @@ def test_device_names_with_spaces_are_made_safe_for_file_names(
 
 
 def test_nan_and_infinity_from_semonitor_are_written_as_floats(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # semonitor writes the values that are not populated as NaN in its json
     row = inverter("I1", Temp=float("nan"), Vdc=float("-inf"))
 

@@ -3,19 +3,25 @@ import io
 import logging
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
+import serial
 
 from se import files
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 LOGGER = "se.files"
 
 
 @pytest.fixture
-def messages(caplog):
+def messages(caplog: pytest.LogCaptureFixture) -> Callable[..., Any]:
     caplog.set_level(logging.INFO, logger=LOGGER)
 
-    def logged():
+    def logged() -> list[str]:
         return [
             record.getMessage()
             for record in caplog.records
@@ -28,7 +34,9 @@ def messages(caplog):
 # --- open_in_file -------------------------------------------------------------
 
 
-def test_open_in_file_stdin_gives_the_binary_stdin_buffer(monkeypatch):
+def test_open_in_file_stdin_gives_the_binary_stdin_buffer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stdin = io.TextIOWrapper(io.BytesIO(b"\x12\x34\x56\x79"))
     monkeypatch.setattr(sys, "stdin", stdin)
 
@@ -37,7 +45,7 @@ def test_open_in_file_stdin_gives_the_binary_stdin_buffer(monkeypatch):
         assert in_file.read() == b"\x12\x34\x56\x79"
 
 
-def test_open_in_file_opens_a_path_for_binary_reading(workdir):
+def test_open_in_file_opens_a_path_for_binary_reading(workdir: Path) -> None:
     path = workdir / "in.rec"
     path.write_bytes(b"\x00\xff\x7f")
 
@@ -48,8 +56,8 @@ def test_open_in_file_opens_a_path_for_binary_reading(workdir):
 
 
 def test_open_in_file_only_treats_the_exact_word_stdin_specially(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"other")))
     (workdir / "stdin.rec").write_bytes(b"data")
 
@@ -57,7 +65,7 @@ def test_open_in_file_only_treats_the_exact_word_stdin_specially(
         assert in_file.read() == b"data"
 
 
-def test_open_in_file_missing_file_raises():
+def test_open_in_file_missing_file_raises() -> None:
     missing = "does-not-exist.rec"
 
     with pytest.raises(FileNotFoundError), files.open_in_file(missing):
@@ -67,15 +75,17 @@ def test_open_in_file_missing_file_raises():
 # --- open_serial --------------------------------------------------------------
 
 
-def test_open_serial_passes_device_and_baud_rate_to_pyserial(monkeypatch):
+def test_open_serial_passes_device_and_baud_rate_to_pyserial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls = []
     port = object()
 
-    def fake_serial(*args, **kwargs):
+    def fake_serial(*args: str, **kwargs: Any) -> object:
         calls.append((args, kwargs))
         return port
 
-    monkeypatch.setattr(files.serial, "Serial", fake_serial)
+    monkeypatch.setattr(serial, "Serial", fake_serial)
 
     assert files.open_serial("/dev/ttyUSB0", 115200) is port
     assert calls == [(("/dev/ttyUSB0",), {"baudrate": 115200})]
@@ -84,7 +94,9 @@ def test_open_serial_passes_device_and_baud_rate_to_pyserial(monkeypatch):
 # --- close_data ---------------------------------------------------------------
 
 
-def test_close_data_closes_the_file_and_logs_its_name(workdir, messages):
+def test_close_data_closes_the_file_and_logs_its_name(
+    workdir: Path, messages: Callable[..., Any]
+) -> None:
     path = workdir / "in.rec"
     path.write_bytes(b"")
 
@@ -95,7 +107,7 @@ def test_close_data_closes_the_file_and_logs_its_name(workdir, messages):
     assert messages() == [f"closing {path}"]
 
 
-def test_close_data_flushes_a_written_file(workdir):
+def test_close_data_flushes_a_written_file(workdir: Path) -> None:
     path = workdir / "data.bin"
 
     with path.open("wb") as data_file:
@@ -109,7 +121,9 @@ def test_close_data_flushes_a_written_file(workdir):
 
 
 @pytest.mark.parametrize("name", [None, ""])
-def test_open_out_file_without_a_name_opens_nothing(name, workdir):
+def test_open_out_file_without_a_name_opens_nothing(
+    name: str | None, workdir: Path
+) -> None:
     out_file = files.open_out_file(name)
     try:
         assert out_file is None
@@ -120,7 +134,9 @@ def test_open_out_file_without_a_name_opens_nothing(name, workdir):
 
 
 @pytest.mark.parametrize("mode", ["wb", "ab"])
-def test_open_out_file_creates_the_file_in_the_given_mode(mode, workdir):
+def test_open_out_file_creates_the_file_in_the_given_mode(
+    mode: str, workdir: Path
+) -> None:
     with files.open_out_file("out.json", mode) as out_file:
         assert out_file.mode == mode
         assert out_file.name == "out.json"
@@ -129,12 +145,14 @@ def test_open_out_file_creates_the_file_in_the_given_mode(mode, workdir):
     assert (workdir / "out.json").read_bytes() == b"{}"
 
 
-def test_open_out_file_defaults_to_write_mode():
+def test_open_out_file_defaults_to_write_mode() -> None:
     with files.open_out_file("out.json") as out_file:
         assert out_file.mode == "wb"
 
 
-def test_open_out_file_write_mode_truncates_an_existing_file(workdir):
+def test_open_out_file_write_mode_truncates_an_existing_file(
+    workdir: Path,
+) -> None:
     (workdir / "out.json").write_bytes(b"old content")
 
     with files.open_out_file("out.json", "wb") as out_file:
@@ -144,7 +162,7 @@ def test_open_out_file_write_mode_truncates_an_existing_file(workdir):
     assert [path.name for path in workdir.iterdir()] == ["out.json"]
 
 
-def test_open_out_file_append_mode_extends_the_same_file(workdir):
+def test_open_out_file_append_mode_extends_the_same_file(workdir: Path) -> None:
     (workdir / "out.json").write_bytes(b"old")
 
     with files.open_out_file("out.json", "ab") as out_file:
@@ -154,13 +172,15 @@ def test_open_out_file_append_mode_extends_the_same_file(workdir):
     assert [path.name for path in workdir.iterdir()] == ["out.json"]
 
 
-def test_open_out_file_append_mode_creates_a_missing_file(workdir):
+def test_open_out_file_append_mode_creates_a_missing_file(
+    workdir: Path,
+) -> None:
     files.open_out_file("out.json", "ab").close()
 
     assert (workdir / "out.json").read_bytes() == b""
 
 
-def test_open_out_file_missing_directory_raises(workdir):
+def test_open_out_file_missing_directory_raises(workdir: Path) -> None:
     missing = "missing/out.json"
 
     with pytest.raises(FileNotFoundError), files.open_out_file(missing):
@@ -175,8 +195,12 @@ def test_open_out_file_missing_directory_raises(workdir):
 @pytest.mark.parametrize("with_rec", [False, True], ids=["no-rec", "rec"])
 @pytest.mark.parametrize("with_out", [False, True], ids=["no-out", "out"])
 def test_close_out_files_closes_and_logs_only_the_given_files(
-    with_rec, with_out, workdir, messages
-):
+    *,
+    with_rec: bool,
+    with_out: bool,
+    workdir: Path,
+    messages: Callable[..., Any],
+) -> None:
     expected = []
     if with_rec:
         expected.append(f"closing {workdir / 'rec.bin'}")
@@ -202,7 +226,7 @@ def test_close_out_files_closes_and_logs_only_the_given_files(
     assert messages() == expected
 
 
-def test_close_out_files_flushes_buffered_data(workdir):
+def test_close_out_files_flushes_buffered_data(workdir: Path) -> None:
     with (workdir / "out.json").open("wb") as out_file:
         out_file.write(b"buffered")
         files.close_out_files(None, out_file)
@@ -210,7 +234,7 @@ def test_close_out_files_flushes_buffered_data(workdir):
     assert (workdir / "out.json").read_bytes() == b"buffered"
 
 
-def test_close_out_files_round_trips_with_open_out_file():
+def test_close_out_files_round_trips_with_open_out_file() -> None:
     with (
         files.open_out_file("rec.bin") as rec_file,
         files.open_out_file("out.json") as out_file,

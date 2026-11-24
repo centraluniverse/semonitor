@@ -9,12 +9,17 @@ import termios
 import time
 import tty
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 import se.msg
 
 from .conftest import REPO_ROOT, SEMONITOR
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
 
 # The bytes travel over a pseudo terminal to the real pyserial, which opens
 # and reads the port as it does a real one, so this tests the whole way from
@@ -70,9 +75,10 @@ runpy.run_path(script, run_name="__main__")
 class SerialSemonitor:
     """semonitor.py, in a process of its own, on a pseudo terminal."""
 
-    def __init__(self, workdir, tty_type):
+    def __init__(self, workdir: Path, tty_type: str) -> None:
         self.workdir = Path(workdir)
         self.active = tty_type == "2"
+        self.master: Any
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)
         os.set_blocking(self.master, False)
@@ -114,13 +120,13 @@ class SerialSemonitor:
         finally:
             os.close(ready_write)
 
-    def wait_until_open(self):
+    def wait_until_open(self) -> None:
         opened = select.select([self.ready], [], [], DEADLINE)[0]
         message = f"semonitor did not open the port\n{self.log}"
         assert opened, message
         assert os.read(self.ready, 1), message
 
-    def close(self):
+    def close(self) -> None:
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -134,27 +140,27 @@ class SerialSemonitor:
         self.log_file.close()
 
     @property
-    def log(self):
+    def log(self) -> str:
         return (self.workdir / "stderr.log").read_text(errors="replace")
 
-    def rejected(self, kinds):
+    def rejected(self, kinds: tuple[Any, ...]) -> bool:
         return any(kind in self.log for kind in kinds)
 
-    def received(self):
+    def received(self) -> bytes:
         return (self.workdir / "out.rec").read_bytes()
 
-    def output(self):
+    def output(self) -> list[bytes]:
         path = self.workdir / "out.json"
         data = path.read_bytes() if path.exists() else b""
         return data[: data.rfind(b"\n") + 1].splitlines(keepends=True)
 
-    def _alive(self):
+    def _alive(self) -> None:
         returncode = self.proc.poll()
         assert returncode is None, (
             f"semonitor ended early ({returncode})\n{self.log}"
         )
 
-    def _wait_for(self, what, done):
+    def _wait_for(self, what: str, done: Callable[..., Any]) -> None:
         end = time.monotonic() + DEADLINE
         while not done():
             if self.proc.poll() is not None and not done():
@@ -162,7 +168,7 @@ class SerialSemonitor:
             assert time.monotonic() < end, f"{what}\n{self.log}"
             time.sleep(0.02)
 
-    def send(self, data):
+    def send(self, data: bytes) -> None:
         view = memoryview(data)
         end = time.monotonic() + DEADLINE
         while view:
@@ -175,11 +181,11 @@ class SerialSemonitor:
                     # pty buffer full: retry until the deadline expires
                     continue
 
-    def _queued(self):
+    def _queued(self) -> int:
         queued = fcntl.ioctl(self.slave, termios.FIONREAD, b"\0" * 4)
-        return struct.unpack("i", queued)[0]
+        return int(struct.unpack("i", queued)[0])
 
-    def wait_until_taken(self):
+    def wait_until_taken(self) -> None:
         """
         Wait until the reader has taken all that was sent.
 
@@ -193,7 +199,7 @@ class SerialSemonitor:
             quiet = 0 if self._queued() else quiet + 1
             time.sleep(0.005)
 
-    def send_in_chunks(self, data, cuts):
+    def send_in_chunks(self, data: bytes, cuts: list[int]) -> None:
         """Send data in pieces, each one taken before the next is sent."""
         start = 0
         for cut in [*sorted(cuts), len(data)]:
@@ -201,23 +207,23 @@ class SerialSemonitor:
             self.wait_until_taken()
             start = cut
 
-    def wait_for_output(self, lines):
+    def wait_for_output(self, lines: int) -> None:
         self._wait_for(
             f"fewer than {lines} lines of JSON",
             lambda: len(self.output()) >= lines,
         )
 
-    def unplug(self):
+    def unplug(self) -> None:
         os.close(self.master)
         self.master = None
 
-    def wait_for_exit(self, seconds):
+    def wait_for_exit(self, seconds: int) -> int | None:
         try:
             return self.proc.wait(seconds)
         except subprocess.TimeoutExpired:
             return None
 
-    def finish(self):
+    def finish(self) -> None:
         """Unplug the port, and wait for the end of semonitor."""
         self.wait_until_taken()
         self.unplug()
@@ -239,10 +245,10 @@ class SerialSemonitor:
 
 
 @pytest.fixture
-def serial_run(workdir):
+def serial_run(workdir: Path) -> Iterator[Callable[..., Any]]:
     runs = []
 
-    def start(tty_type):
+    def start(tty_type: str) -> SerialSemonitor:
         runs.append(SerialSemonitor(workdir, tty_type))
         runs[-1].wait_until_open()
         return runs[-1]
@@ -255,20 +261,27 @@ def serial_run(workdir):
 class Recording:
     """The frames of a recording, and the JSON that they become."""
 
-    def __init__(self, data, lines):
+    def __init__(self, data: bytes, lines: list[bytes]) -> None:
         assert data.startswith(MAGIC)
         self.frames = data.split(MAGIC)[1:]
         self.lines = lines
 
-    def unit(self, index):
+    def unit(self, index: int) -> bytes:
         return MAGIC + self.frames[index]
 
-    def stream(self, replace=None, *, upto=None):
+    def stream(
+        self,
+        replace: dict[int, bytes] | None = None,
+        *,
+        upto: int | None = None,
+    ) -> bytes:
         replace = replace or {}
         frames = range(len(self.frames) if upto is None else upto)
         return b"".join(replace.get(i, self.unit(i)) for i in frames)
 
-    def json(self, lost=(), upto=None):
+    def json(
+        self, lost: set[int] | tuple[()] = (), upto: int | None = None
+    ) -> list[bytes]:
         frames = range(len(self.frames) if upto is None else upto)
         return [
             self.lines[JSON_FRAMES[i]]
@@ -278,7 +291,7 @@ class Recording:
 
 
 @pytest.fixture
-def recording(golden):
+def recording(golden: Callable[..., Any]) -> Recording:
     return Recording(
         golden("rec", SAMPLE).read_bytes(),
         golden("json", SAMPLE).read_bytes().splitlines(keepends=True),
@@ -292,7 +305,7 @@ TTY_TYPES = [
 ]
 
 
-def flip(offset, mask=0x01):
+def flip(offset: int, mask: int = 0x01) -> Callable[..., Any]:
     return lambda unit: (
         unit[: offset % len(unit)]
         + bytes([unit[offset] ^ mask])
@@ -300,13 +313,13 @@ def flip(offset, mask=0x01):
     )
 
 
-def drop(offset):
+def drop(offset: int) -> Callable[..., Any]:
     return lambda unit: (
         unit[: offset % len(unit)] + unit[offset % len(unit) + 1 :]
     )
 
 
-def insert(offset, value=0xA5):
+def insert(offset: int, value: int = 0xA5) -> Callable[..., Any]:
     return lambda unit: (
         unit[: offset % len(unit)] + bytes([value]) + unit[offset % len(unit) :]
     )
@@ -362,7 +375,9 @@ NOISE = [
 ]
 
 
-def converted(run, recording, stream, **expected):
+def converted(
+    run: SerialSemonitor, recording: Recording, stream: bytes, **expected: Any
+) -> None:
     """Send the stream, pull the cable and check what came out."""
     run.send(stream)
     run.finish()
@@ -370,7 +385,9 @@ def converted(run, recording, stream, **expected):
 
 
 @pytest.mark.parametrize("tty_type", TTY_TYPES)
-def test_nothing_on_the_line_ends_without_output(serial_run, tty_type):
+def test_nothing_on_the_line_ends_without_output(
+    serial_run: Callable[..., Any], tty_type: str
+) -> None:
     run = serial_run(tty_type)
 
     run.finish()
@@ -381,7 +398,9 @@ def test_nothing_on_the_line_ends_without_output(serial_run, tty_type):
 
 
 @pytest.mark.parametrize("tty_type", TTY_TYPES)
-def test_the_recording_is_converted(serial_run, recording, tty_type):
+def test_the_recording_is_converted(
+    serial_run: Callable[..., Any], recording: Recording, tty_type: str
+) -> None:
     run = serial_run(tty_type)
     stream = recording.stream()
 
@@ -404,8 +423,11 @@ def test_the_recording_is_converted(serial_run, recording, tty_type):
     ],
 )
 def test_the_data_is_converted_whatever_the_chunks(
-    serial_run, recording, tty_type, cut
-):
+    serial_run: Callable[..., Any],
+    recording: Recording,
+    tty_type: str,
+    cut: int,
+) -> None:
     run = serial_run(tty_type)
     stream = recording.stream()
     cuts = []
@@ -426,8 +448,8 @@ def test_the_data_is_converted_whatever_the_chunks(
 # buffer, would hold the message back for ever.
 @pytest.mark.parametrize("tty_type", TTY_TYPES)
 def test_a_message_is_converted_without_waiting_for_more(
-    serial_run, recording, tty_type
-):
+    serial_run: Callable[..., Any], recording: Recording, tty_type: str
+) -> None:
     run = serial_run(tty_type)
 
     run.send(recording.stream(upto=FIRST + 1) + MAGIC)
@@ -440,8 +462,11 @@ def test_a_message_is_converted_without_waiting_for_more(
 
 @pytest.mark.parametrize(("fault", "errors"), [*FRAMING_FAULTS, *FIELD_FAULTS])
 def test_a_damaged_frame_is_lost_and_the_rest_is_converted(
-    serial_run, recording, fault, errors
-):
+    serial_run: Callable[..., Any],
+    recording: Recording,
+    fault: Callable[..., Any],
+    errors: tuple[Any, ...],
+) -> None:
     run = serial_run("4")
     stream = recording.stream({TARGET: fault(recording.unit(TARGET))})
 
@@ -454,8 +479,11 @@ def test_a_damaged_frame_is_lost_and_the_rest_is_converted(
 @pytest.mark.xfail(strict=True, reason="Issue #12")
 @pytest.mark.parametrize(("fault", "errors"), FIELD_FAULTS)
 def test_a_damaged_frame_is_lost_and_the_rest_is_converted_on_rs232(
-    serial_run, recording, fault, errors
-):
+    serial_run: Callable[..., Any],
+    recording: Recording,
+    fault: Callable[..., Any],
+    errors: tuple[str],
+) -> None:
     run = serial_run("2")
     stream = recording.stream({TARGET: fault(recording.unit(TARGET))})
 
@@ -467,7 +495,9 @@ def test_a_damaged_frame_is_lost_and_the_rest_is_converted_on_rs232(
 
 # What is not a magic number does not tell the end of the message before.
 @pytest.mark.parametrize("noise", NOISE)
-def test_noise_between_the_frames_is_not_a_frame(serial_run, recording, noise):
+def test_noise_between_the_frames_is_not_a_frame(
+    serial_run: Callable[..., Any], recording: Recording, noise: bytes
+) -> None:
     run = serial_run("4")
     stream = recording.stream({TARGET: recording.unit(TARGET) + noise})
 
@@ -478,7 +508,9 @@ def test_noise_between_the_frames_is_not_a_frame(serial_run, recording, noise):
 
 
 @pytest.mark.parametrize("noise", NOISE)
-def test_noise_before_the_first_frame_is_skipped(serial_run, recording, noise):
+def test_noise_before_the_first_frame_is_skipped(
+    serial_run: Callable[..., Any], recording: Recording, noise: bytes
+) -> None:
     run = serial_run("4")
     stream = noise + recording.stream()
 
@@ -501,8 +533,11 @@ def test_noise_before_the_first_frame_is_skipped(serial_run, recording, noise):
     ],
 )
 def test_a_frame_cut_off_by_the_end_of_the_line_is_lost(
-    serial_run, recording, tty_type, cut
-):
+    serial_run: Callable[..., Any],
+    recording: Recording,
+    tty_type: str,
+    cut: int,
+) -> None:
     run = serial_run(tty_type)
     port = os.ttyname(run.slave)  # not readable once the line is unplugged
     unit = recording.unit(LAST)
@@ -521,7 +556,7 @@ def test_a_frame_cut_off_by_the_end_of_the_line_is_lost(
 
 # The 4 byte integer of the first meter, that is 0 in the recording, is
 # the magic number (0x79563412, as the bytes are in little endian order).
-def with_the_magic_in_the_data(recording):
+def with_the_magic_in_the_data(recording: Recording) -> bytes:
     frame = recording.frames[TARGET]
     (length, _, sequence, source, destination, function) = struct.unpack(
         "<HHHLLH", frame[:16]
@@ -546,8 +581,8 @@ def with_the_magic_in_the_data(recording):
     ],
 )
 def test_a_frame_with_the_magic_in_its_data_is_one_frame(
-    serial_run, recording, tty_type
-):
+    serial_run: Callable[..., Any], recording: Recording, tty_type: str
+) -> None:
     run = serial_run(tty_type)
     unit = with_the_magic_in_the_data(recording)
     assert unit.count(MAGIC) == 2
@@ -577,8 +612,10 @@ def test_a_frame_with_the_magic_in_its_data_is_one_frame(
     ],
 )
 def test_rs232_finds_the_next_frame_after_a_lost_one(
-    serial_run, recording, fault
-):
+    serial_run: Callable[..., Any],
+    recording: Recording,
+    fault: Callable[..., Any],
+) -> None:
     run = serial_run("2")
     stream = recording.stream({TARGET: fault(recording.unit(TARGET))})
 
@@ -588,8 +625,10 @@ def test_rs232_finds_the_next_frame_after_a_lost_one(
 @pytest.mark.xfail(strict=True, reason="Issue #62")
 @pytest.mark.parametrize("fault", FLIPPED_MAGIC)
 def test_rs232_does_not_take_a_frame_without_the_magic_number(
-    serial_run, recording, fault
-):
+    serial_run: Callable[..., Any],
+    recording: Recording,
+    fault: Callable[..., Any],
+) -> None:
     run = serial_run("2")
     stream = recording.stream({TARGET: fault(recording.unit(TARGET))})
 
@@ -600,7 +639,7 @@ def test_rs232_does_not_take_a_frame_without_the_magic_number(
 
 # A port that is lost is a failure, so that a container is restarted, or
 # the user notices. The unplugged port is how the other tests end the data.
-def test_a_lost_rs485_port_is_a_failure(serial_run):
+def test_a_lost_rs485_port_is_a_failure(serial_run: Callable[..., Any]) -> None:
     run = serial_run("4")
 
     run.unplug()
@@ -608,7 +647,7 @@ def test_a_lost_rs485_port_is_a_failure(serial_run):
     assert run.wait_for_exit(EXIT_WAIT) not in (None, 0), run.log
 
 
-def test_a_lost_rs232_port_is_a_failure(serial_run):
+def test_a_lost_rs232_port_is_a_failure(serial_run: Callable[..., Any]) -> None:
     run = serial_run("2")
 
     run.unplug()

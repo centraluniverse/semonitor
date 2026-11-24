@@ -8,31 +8,37 @@ import sys
 import time
 import types
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 
 CONVERSION = Path(__file__).resolve().parent.parent / "conversion"
 SCRIPT = CONVERSION / "pickle2graphite.py"
 
 
 class FakeSocket:
-    instances: ClassVar[list] = []
+    instances: ClassVar[list[FakeSocket]] = []
 
-    def __init__(self, *_args, **_kwargs):
-        self.address = None
+    def __init__(
+        self, *_args: socket.AddressFamily | socket.SocketKind, **_kwargs: Any
+    ) -> None:
+        self.address: tuple[str, int] | None = None
         self.timeout = None
-        self.sent = []
+        self.sent: list[Any] = []
         self.closed = False
         FakeSocket.instances.append(self)
 
-    def settimeout(self, timeout):
+    def settimeout(self, timeout: Any) -> None:
         self.timeout = timeout
 
-    def connect(self, address):
+    def connect(self, address: tuple[str, int]) -> None:
         self.address = address
 
-    def send(self, data):
+    def send(self, data: bytes) -> int:
         if isinstance(data, str):
             msg = "a bytes-like object is required, not 'str'"
             raise TypeError(msg)
@@ -41,21 +47,21 @@ class FakeSocket:
 
     sendall = send
 
-    def close(self):
+    def close(self) -> None:
         self.closed = True
 
 
 class Env:
-    def __init__(self):
-        self.syslog = []
-        self.sleeps = []
+    def __init__(self) -> None:
+        self.syslog: list[Any] = []
+        self.sleeps: list[Any] = []
 
 
 @pytest.fixture(autouse=True)
-def env(monkeypatch):
+def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Env]:
     FakeSocket.instances = []
     state = Env()
-    fake_syslog = types.ModuleType("syslog")
+    fake_syslog: Any = types.ModuleType("syslog")
     fake_syslog.syslog = state.syslog.append
     monkeypatch.setitem(sys.modules, "syslog", fake_syslog)
     monkeypatch.setattr(socket, "socket", FakeSocket)
@@ -68,36 +74,46 @@ def env(monkeypatch):
     socket.setdefaulttimeout(previous)
 
 
-def load(monkeypatch, *args, stdin="", run_name="pickle2graphite"):
+def load(
+    monkeypatch: pytest.MonkeyPatch,
+    *args: str,
+    stdin: str = "",
+    run_name: str = "pickle2graphite",
+) -> dict[str, Any]:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
     return runpy.run_path(str(SCRIPT), run_name=run_name)
 
 
-def run_main(monkeypatch, *args, stdin=""):
+def run_main(
+    monkeypatch: pytest.MonkeyPatch, *args: str, stdin: str = ""
+) -> FakeSocket:
     load(monkeypatch, *args, stdin=stdin, run_name="__main__")
     (connection,) = FakeSocket.instances
     return connection
 
 
-def unpack(message):
+def unpack(message: bytes) -> list[tuple[str, tuple[float, str]]]:
     (length,) = struct.unpack("!L", message[:4])
     payload = message[4:]
     assert length == len(payload)
-    return pickle.loads(payload)  # made by the script
+    metrics: list[tuple[str, tuple[float, str]]] = pickle.loads(
+        payload
+    )  # made by the script
+    return metrics
 
 
-def names_and_values(batch):
+def names_and_values(batch: Any) -> list[tuple[str, str]]:
     return [(name, value) for name, (_, value) in batch]
 
 
-def device(**attrs):
+def device(**attrs: Any) -> dict[str, Any]:
     # pickle2graphite needs a Date and a Time. Their value is filler.
     return {"Date": "2016-01-01", "Time": "12:37:48", **attrs}
 
 
-def line(**sections):
-    data = {"events": {}, "inverters": {}, "optimizers": {}}
+def line(**sections: Any) -> str:
+    data: dict[str, Any] = {"events": {}, "inverters": {}, "optimizers": {}}
     data.update(sections)
     return json.dumps(data) + "\n"
 
@@ -106,24 +122,30 @@ def line(**sections):
 
 
 @pytest.fixture
-def pickle2graphite(monkeypatch):
+def pickle2graphite(monkeypatch: pytest.MonkeyPatch) -> Any:
     return load(monkeypatch)["Pickle2Graphite"]
 
 
-def test_it_is_a_list_of_nested_tuples_as_carbon_expects(pickle2graphite):
+def test_it_is_a_list_of_nested_tuples_as_carbon_expects(
+    pickle2graphite: Any,
+) -> None:
     batch = pickle2graphite({"inverters": {"I1": device(Pac=1.5)}}, base="")
 
     assert isinstance(batch, list)
     assert names_and_values(batch) == [("inverters.I1.Pac", "1.5")]
 
 
-def test_the_base_is_used_as_given_in_front_of_the_name(pickle2graphite):
+def test_the_base_is_used_as_given_in_front_of_the_name(
+    pickle2graphite: Any,
+) -> None:
     batch = pickle2graphite({"inverters": {"I1": device(Pac=1)}}, base="solar.")
 
     assert batch[0][0] == "solar.inverters.I1.Pac"
 
 
-def test_every_numeric_attribute_of_every_device_is_added(pickle2graphite):
+def test_every_numeric_attribute_of_every_device_is_added(
+    pickle2graphite: Any,
+) -> None:
     data = {
         "inverters": {"I1": device(Pac=1, Vac=2), "I2": device(Pac=3)},
         "optimizers": {"O1": device(Vmod=4)},
@@ -151,19 +173,23 @@ def test_every_numeric_attribute_of_every_device_is_added(pickle2graphite):
         ),
     ],
 )
-def test_attributes_that_are_not_numbers_are_left_out(pickle2graphite, attrs):
+def test_attributes_that_are_not_numbers_are_left_out(
+    pickle2graphite: Any, attrs: dict[str, Any]
+) -> None:
     assert (
         pickle2graphite({"inverters": {"I1": device(**attrs)}}, base="") == []
     )
 
 
-def test_date_and_time_are_not_metrics(pickle2graphite):
+def test_date_and_time_are_not_metrics(pickle2graphite: Any) -> None:
     batch = pickle2graphite({"inverters": {"I1": device(Pac=1)}}, base="")
 
     assert [name for name, _ in batch] == ["inverters.I1.Pac"]
 
 
-def test_the_value_is_a_string_and_the_timestamp_a_number(pickle2graphite):
+def test_the_value_is_a_string_and_the_timestamp_a_number(
+    pickle2graphite: Any,
+) -> None:
     ((_, (stamp, value)),) = pickle2graphite(
         {"inverters": {"I1": device(Pac=12)}}, base=""
     )
@@ -172,7 +198,9 @@ def test_the_value_is_a_string_and_the_timestamp_a_number(pickle2graphite):
     assert isinstance(stamp, (int, float))
 
 
-def test_a_missing_time_is_logged_and_replaced_by_the_epoch(env, monkeypatch):
+def test_a_missing_time_is_logged_and_replaced_by_the_epoch(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     namespace = load(monkeypatch)
 
     batch = namespace["Pickle2Graphite"](
@@ -183,12 +211,14 @@ def test_a_missing_time_is_logged_and_replaced_by_the_epoch(env, monkeypatch):
     assert "Date or Time" in env.syslog[0]
 
 
-def test_nothing_in_gives_an_empty_batch(pickle2graphite):
+def test_nothing_in_gives_an_empty_batch(pickle2graphite: Any) -> None:
     assert pickle2graphite({}, base="") == []
     assert pickle2graphite({"inverters": {}}, base="") == []
 
 
-def test_send_prefixes_the_pickled_list_with_its_length(pickle2graphite):
+def test_send_prefixes_the_pickled_list_with_its_length(
+    pickle2graphite: Any,
+) -> None:
     batch = pickle2graphite({"inverters": {"I1": device(Pac=1.5)}}, base="")
     connection = FakeSocket()
 
@@ -198,7 +228,7 @@ def test_send_prefixes_the_pickled_list_with_its_length(pickle2graphite):
     assert names_and_values(unpack(message)) == [("inverters.I1.Pac", "1.5")]
 
 
-def test_send_sends_a_plain_list_not_the_subclass(pickle2graphite):
+def test_send_sends_a_plain_list_not_the_subclass(pickle2graphite: Any) -> None:
     batch = pickle2graphite({"inverters": {"I1": device(Pac=1)}}, base="")
     connection = FakeSocket()
 
@@ -207,7 +237,9 @@ def test_send_sends_a_plain_list_not_the_subclass(pickle2graphite):
     assert type(unpack(connection.sent[0])) is list
 
 
-def test_send_waits_afterwards_to_not_swamp_carbon(env, pickle2graphite):
+def test_send_waits_afterwards_to_not_swamp_carbon(
+    env: Env, pickle2graphite: Any
+) -> None:
     batch = pickle2graphite({"inverters": {"I1": device(Pac=1)}}, base="")
 
     batch.send(FakeSocket())
@@ -220,29 +252,31 @@ def test_send_waits_afterwards_to_not_swamp_carbon(env, pickle2graphite):
 
 
 class Source:
-    def __init__(self, *results):
+    def __init__(self, *results: str) -> None:
         self.results = list(results)
 
-    def readline(self):
+    def readline(self) -> str:
         return self.results.pop(0) if self.results else ""
 
 
-def test_get_json_str_reads_a_line(monkeypatch):
+def test_get_json_str_reads_a_line(monkeypatch: pytest.MonkeyPatch) -> None:
     get = load(monkeypatch)["get_json_str"]
 
     assert get(Source("{}\n"), following=False) == "{}\n"
 
 
 def test_get_json_str_gives_an_empty_string_at_the_end_when_not_following(
-    env, monkeypatch
-):
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     get = load(monkeypatch)["get_json_str"]
 
     assert get(Source(), following=False) == ""
     assert env.sleeps == []
 
 
-def test_get_json_str_waits_for_more_data_when_following(env, monkeypatch):
+def test_get_json_str_waits_for_more_data_when_following(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     get = load(monkeypatch)["get_json_str"]
 
     assert get(Source("", "", "{}\n"), following=True) == "{}\n"
@@ -250,8 +284,8 @@ def test_get_json_str_waits_for_more_data_when_following(env, monkeypatch):
 
 
 def test_get_json_str_does_not_wait_when_there_already_is_data(
-    env, monkeypatch
-):
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     get = load(monkeypatch)["get_json_str"]
 
     get(Source("{}\n"), following=True)
@@ -262,7 +296,9 @@ def test_get_json_str_does_not_wait_when_there_already_is_data(
 # --- log ---------------------------------------------------------------------
 
 
-def test_log_joins_the_arguments_with_spaces(env, monkeypatch):
+def test_log_joins_the_arguments_with_spaces(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = load(monkeypatch)["log"]
 
     log("one", 2, ["three"])
@@ -273,26 +309,30 @@ def test_log_joins_the_arguments_with_spaces(env, monkeypatch):
 # --- command line ------------------------------------------------------------
 
 
-def test_defaults_are_localhost_and_the_carbon_pickle_port(monkeypatch):
+def test_defaults_are_localhost_and_the_carbon_pickle_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     connection = run_main(monkeypatch)
 
     assert connection.address == ("localhost", 2004)
     assert connection.closed
 
 
-def test_host_and_port_can_be_changed(monkeypatch):
+def test_host_and_port_can_be_changed(monkeypatch: pytest.MonkeyPatch) -> None:
     connection = run_main(monkeypatch, "-h", "carbon.lan", "-p", "12004")
 
     assert connection.address == ("carbon.lan", 12004)
 
 
-def test_connecting_to_a_dead_graphite_times_out_after_ten_seconds(monkeypatch):
+def test_connecting_to_a_dead_graphite_times_out_after_ten_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     run_main(monkeypatch)
 
     assert socket.getdefaulttimeout() == 10.0
 
 
-def test_the_base_gets_a_dot_appended(monkeypatch):
+def test_the_base_gets_a_dot_appended(monkeypatch: pytest.MonkeyPatch) -> None:
     connection = run_main(
         monkeypatch, "-b", "home", stdin=line(inverters={"I1": device(Pac=1)})
     )
@@ -300,7 +340,9 @@ def test_the_base_gets_a_dot_appended(monkeypatch):
     assert unpack(connection.sent[0])[0][0] == "home.inverters.I1.Pac"
 
 
-def test_every_line_is_sent_as_its_own_batch(monkeypatch):
+def test_every_line_is_sent_as_its_own_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stdin = line(inverters={"I1": device(Pac=1)}) + line(
         inverters={"I1": device(Pac=2)}
     )
@@ -313,7 +355,9 @@ def test_every_line_is_sent_as_its_own_batch(monkeypatch):
     ]
 
 
-def test_a_line_that_is_not_json_is_logged_and_skipped(env, monkeypatch):
+def test_a_line_that_is_not_json_is_logged_and_skipped(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stdin = "garbage\n" + line(inverters={"I1": device(Pac=1)})
 
     connection = run_main(monkeypatch, stdin=stdin)

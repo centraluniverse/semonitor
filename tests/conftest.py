@@ -5,9 +5,13 @@ import struct
 import sys
 import time
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SEMONITOR = REPO_ROOT / "semonitor.py"
@@ -17,7 +21,7 @@ GOLDEN_DIR = REPO_ROOT / "test"
 SAMPLES = sorted(path.stem for path in (GOLDEN_DIR / "rec").glob("*.rec"))
 
 
-def crc16(data):
+def crc16(data: bytes) -> int:
     """Return the CRC-16 of data, bit by bit: reflected 0x8005, init 0x5a5a."""
     crc = 0x5A5A
     for byte in data:
@@ -27,7 +31,7 @@ def crc16(data):
     return crc
 
 
-def is_whole(msg):
+def is_whole(msg: bytes) -> bool:
     """Whether msg is a whole frame, its length and checksum agree with it."""
     if len(msg) < 18:
         return False
@@ -37,7 +41,8 @@ def is_whole(msg):
         return False
     (seq, source, dest, function) = struct.unpack_from("<HLLH", msg, 4)
     body = struct.pack(">HLLH", seq, source, dest, function) + msg[16:end]
-    return struct.unpack_from("<H", msg, end)[0] == crc16(body)
+    crc: int = struct.unpack_from("<H", msg, end)[0]
+    return crc == crc16(body)
 
 
 class RunResult(NamedTuple):
@@ -49,22 +54,22 @@ class RunResult(NamedTuple):
 class _KeepOpenBytesIO(io.BytesIO):
     name = "<stdout>"
 
-    def close(self):
+    def close(self) -> None:
         self.flush()
 
 
-def _is_se_module(name):
+def _is_se_module(name: str) -> bool:
     return name == "se" or name.startswith("se.")
 
 
-def _exit_code(code):
+def _exit_code(code: str | int | None) -> int:
     if code is None:
         return 0
     return code if isinstance(code, int) else 1
 
 
 @pytest.fixture(autouse=True)
-def utc(monkeypatch):
+def utc(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("TZ", "UTC0")
     time.tzset()
     yield
@@ -73,28 +78,29 @@ def utc(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def workdir(tmp_path, monkeypatch):
+def workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
 
 @pytest.fixture
-def golden_dir():
+def golden_dir() -> Path:
     return GOLDEN_DIR
 
 
 @pytest.fixture
-def golden(golden_dir):
+def golden(golden_dir: Path) -> Callable[..., Any]:
 
-    def path(kind, sample):
+    def path(kind: str, sample: str) -> Path:
         return golden_dir / kind / f"{sample}.{kind}"
 
     return path
 
 
 @pytest.fixture(params=SAMPLES)
-def sample(request):
-    return request.param
+def sample(request: pytest.FixtureRequest) -> str:
+    param: str = request.param
+    return param
 
 
 # Return a function that runs `semonitor.py ARGS` inside this process, to
@@ -102,9 +108,9 @@ def sample(request):
 # the logging setup is thrown away after each run, so the runs do not
 # influence each other.
 @pytest.fixture
-def run_semonitor(monkeypatch):
+def run_semonitor(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
 
-    def run(*args):
+    def run(*args: Path | str) -> RunResult:
         stdout = io.TextIOWrapper(
             _KeepOpenBytesIO(), encoding="latin-1", write_through=True
         )

@@ -3,6 +3,7 @@ import logging
 import struct
 import time
 import types
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -10,6 +11,10 @@ import se.env
 import se.logutils
 import se.msg
 from tests.conftest import is_whole
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 SRC = 0xFFFFFFFE
 DST = 0x7F104920
@@ -20,23 +25,25 @@ DATA_LEVEL = se.logutils.LOG_LEVEL_DATA
 RAW_LEVEL = se.logutils.LOG_LEVEL_RAW
 
 
-def make_file(data=b""):
+def make_file(data: bytes = b"") -> io.BytesIO:
     file = io.BytesIO(data)
     file.name = "<test>"
     return file
 
 
-def frame(seq=1, data=b"", function=FUNCTION):
+def frame(seq: int = 1, data: bytes = b"", function: int = FUNCTION) -> bytes:
     return bytes(se.msg.format_msg(seq, SRC, DST, function, data))
 
 
-def corrupt(msg, index, mask):
+def corrupt(msg: bytearray | bytes, index: int, mask: int) -> bytes:
     broken = bytearray(msg)
     broken[index] ^= mask
     return bytes(broken)
 
 
-def run_mode(*, passive, serial_type=None, following=False):
+def run_mode(
+    *, passive: bool, serial_type: str | None = None, following: bool = False
+) -> se.env.RunMode:
     return se.env.RunMode(
         serial_device=True,
         serial_type=serial_type,
@@ -46,7 +53,7 @@ def run_mode(*, passive, serial_type=None, following=False):
     )
 
 
-def reference_crc(data):
+def reference_crc(data: bytearray | bytes) -> int:
     crc = 0x5A5A
     for byte in data:
         crc ^= byte
@@ -55,15 +62,17 @@ def reference_crc(data):
     return crc
 
 
-def messages(caplog, level):
+def messages(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.levelno == level]
 
 
-def log_all(caplog, level=RAW_LEVEL):
+def log_all(caplog: pytest.LogCaptureFixture, level: int = RAW_LEVEL) -> None:
     caplog.set_level(level, logger="se.msg")
 
 
-def read_all(infile, recfile, mode):
+def read_all(
+    infile: io.BytesIO, recfile: io.BytesIO | None, mode: se.env.RunMode
+) -> list[tuple[bytes, bool]]:
     results = []
     eof = False
     while not eof:
@@ -90,7 +99,7 @@ HEADER_MODES = [
 # --- CRC and formatting ------------------------------------------------------
 
 
-def test_crc_of_nothing_is_the_initial_value():
+def test_crc_of_nothing_is_the_initial_value() -> None:
     assert se.msg.calc_crc(b"") == 0x5A5A
 
 
@@ -98,12 +107,12 @@ def test_crc_of_nothing_is_the_initial_value():
     "data",
     [b"\x00", b"\xff", b"123456789", bytes(range(256)), bytearray(b"abc")],
 )
-def test_crc_matches_the_bitwise_definition(data):
+def test_crc_matches_the_bitwise_definition(data: bytearray | bytes) -> None:
     assert se.msg.calc_crc(data) == reference_crc(data)
 
 
 @pytest.mark.parametrize("data", [b"", b"\x01", b"hello world", bytes(300)])
-def test_format_msg_layout(data):
+def test_format_msg_layout(data: bytes) -> None:
     msg = se.msg.format_msg(0x1234, SRC, DST, FUNCTION, data)
 
     header = struct.pack(
@@ -114,13 +123,13 @@ def test_format_msg_layout(data):
     assert msg == header + data + struct.pack("<H", crc)
 
 
-def test_format_msg_takes_bytearray_data():
-    msg = se.msg.format_msg(7, SRC, DST, FUNCTION, bytearray(b"ab"))
+def test_format_msg_takes_bytearray_data() -> None:
+    msg = se.msg.format_msg(7, SRC, DST, FUNCTION, bytearray(b"ab"))  # type: ignore[arg-type]  # any bytes will do
 
     assert msg == se.msg.format_msg(7, SRC, DST, FUNCTION, b"ab")
 
 
-def test_format_msg_logs_the_header(caplog):
+def test_format_msg_logs_the_header(caplog: pytest.LogCaptureFixture) -> None:
     log_all(caplog, DATA_LEVEL)
 
     se.msg.format_msg(0x1234, SRC, DST, FUNCTION, b"ab")
@@ -140,19 +149,23 @@ def test_format_msg_logs_the_header(caplog):
 
 @pytest.mark.parametrize("data", [b"", b"\x01", b"x" * 100])
 @pytest.mark.parametrize("parse", [se.msg.parse_msg, se.msg.validate_msg])
-def test_valid_message_is_parsed(parse, data):
+def test_valid_message_is_parsed(
+    parse: Callable[..., Any], data: bytes
+) -> None:
     msg = frame(4660, data, function=0x0080)
 
     assert parse(msg) == (4660, SRC, DST, 0x0080, data)
 
 
-def test_message_as_bytearray_is_parsed():
+def test_message_as_bytearray_is_parsed() -> None:
     msg = se.msg.format_msg(5, SRC, DST, FUNCTION, b"\x09")
 
-    assert se.msg.parse_msg(msg) == (5, SRC, DST, FUNCTION, b"\x09")
+    assert se.msg.parse_msg(msg) == (5, SRC, DST, FUNCTION, b"\x09")  # type: ignore[arg-type]  # any bytes will do
 
 
-def test_parse_msg_throws_out_a_message_that_is_too_short(caplog):
+def test_parse_msg_throws_out_a_message_that_is_too_short(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     log_all(caplog, DATA_LEVEL)
 
     assert se.msg.parse_msg(EMPTY[:-1]) == NOTHING
@@ -164,7 +177,9 @@ def test_parse_msg_throws_out_a_message_that_is_too_short(caplog):
 
 
 @pytest.mark.parametrize("length", [0, 1, 17])
-def test_validate_msg_rejects_a_message_that_is_too_short(caplog, length):
+def test_validate_msg_rejects_a_message_that_is_too_short(
+    caplog: pytest.LogCaptureFixture, length: int
+) -> None:
     log_all(caplog, DATA_LEVEL)
     msg = EMPTY[:length]
 
@@ -216,7 +231,12 @@ def test_validate_msg_rejects_a_message_that_is_too_short(caplog, length):
     ],
 )
 @pytest.mark.parametrize("parse", [se.msg.parse_msg, se.msg.validate_msg])
-def test_broken_message_is_rejected_and_dumped(caplog, parse, msg, error):
+def test_broken_message_is_rejected_and_dumped(
+    caplog: pytest.LogCaptureFixture,
+    parse: Callable[..., Any],
+    msg: bytes,
+    error: str,
+) -> None:
     log_all(caplog, DATA_LEVEL)
 
     assert parse(msg) == NOTHING
@@ -227,7 +247,9 @@ def test_broken_message_is_rejected_and_dumped(caplog, parse, msg, error):
     assert messages(caplog, DATA_LEVEL)[-len(dump) :] == dump
 
 
-def test_extra_bytes_after_the_message_are_discarded(caplog):
+def test_extra_bytes_after_the_message_are_discarded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     log_all(caplog, DATA_LEVEL)
 
     result = se.msg.parse_msg(GOOD + b"\xaa\xbb")
@@ -239,7 +261,9 @@ def test_extra_bytes_after_the_message_are_discarded(caplog):
     assert not messages(caplog, logging.ERROR)
 
 
-def test_extra_bytes_are_dumped_in_lines_of_16(caplog):
+def test_extra_bytes_are_dumped_in_lines_of_16(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     log_all(caplog, DATA_LEVEL)
     extra = bytes(range(20))
 
@@ -252,7 +276,9 @@ def test_extra_bytes_are_dumped_in_lines_of_16(caplog):
     ]
 
 
-def test_message_without_extra_bytes_does_not_log_any(caplog):
+def test_message_without_extra_bytes_does_not_log_any(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     log_all(caplog, DATA_LEVEL)
 
     se.msg.parse_msg(GOOD)
@@ -261,7 +287,9 @@ def test_message_without_extra_bytes_does_not_log_any(caplog):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #42")
-def test_checksum_error_reports_the_calculated_sum_as_expected(caplog):
+def test_checksum_error_reports_the_calculated_sum_as_expected(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     log_all(caplog, DATA_LEVEL)
     calculated = struct.unpack("<H", GOOD[-2:])[0]
     received = calculated ^ 0x0101
@@ -277,9 +305,9 @@ def test_checksum_error_reports_the_calculated_sum_as_expected(caplog):
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES)
-def test_read_msg_scans_for_the_magic_number(mode):
+def test_read_msg_scans_for_the_magic_number(mode: se.env.RunMode) -> None:
     infile = make_file(MAGIC + GOOD + MAGIC + EMPTY)
-    state = {}
+    state: dict[str, Any] = {}
 
     results = [se.msg.read_msg(infile, None, mode, state) for _ in range(4)]
 
@@ -289,7 +317,9 @@ def test_read_msg_scans_for_the_magic_number(mode):
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES)
-def test_read_msg_keeps_garbage_in_front_of_a_message(mode):
+def test_read_msg_keeps_garbage_in_front_of_a_message(
+    mode: se.env.RunMode,
+) -> None:
     infile = make_file(b"junk" + MAGIC + GOOD)
 
     assert se.msg.read_msg(infile, None, mode, {}) == (b"junk", False)
@@ -297,14 +327,16 @@ def test_read_msg_keeps_garbage_in_front_of_a_message(mode):
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES)
-def test_read_msg_without_any_magic_number_returns_the_rest(mode):
+def test_read_msg_without_any_magic_number_returns_the_rest(
+    mode: se.env.RunMode,
+) -> None:
     assert se.msg.read_msg(make_file(b"abc"), None, mode, {}) == (b"abc", True)
 
 
 @pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_uses_the_length_in_the_header(mode):
+def test_read_msg_uses_the_length_in_the_header(mode: se.env.RunMode) -> None:
     infile = make_file(MAGIC + GOOD + MAGIC + EMPTY)
-    state = {}
+    state: dict[str, Any] = {}
 
     results = [se.msg.read_msg(infile, None, mode, state) for _ in range(3)]
 
@@ -312,7 +344,9 @@ def test_read_msg_uses_the_length_in_the_header(mode):
 
 
 @pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_leaves_the_bytes_after_a_message_unread(mode):
+def test_read_msg_leaves_the_bytes_after_a_message_unread(
+    mode: se.env.RunMode,
+) -> None:
     infile = make_file(MAGIC + GOOD + b"rest")
 
     assert se.msg.read_msg(infile, None, mode, {}) == (GOOD, False)
@@ -320,7 +354,9 @@ def test_read_msg_leaves_the_bytes_after_a_message_unread(mode):
 
 
 @pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_returns_what_is_left_of_a_truncated_message(mode):
+def test_read_msg_returns_what_is_left_of_a_truncated_message(
+    mode: se.env.RunMode,
+) -> None:
     infile = make_file(MAGIC + GOOD[:-3])
 
     assert se.msg.read_msg(infile, None, mode, {}) == (GOOD[:-3], False)
@@ -329,14 +365,16 @@ def test_read_msg_returns_what_is_left_of_a_truncated_message(mode):
 
 @pytest.mark.xfail(strict=True, reason="Issue #21")
 @pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_reports_the_end_of_a_file_inside_the_header(mode):
+def test_read_msg_reports_the_end_of_a_file_inside_the_header(
+    mode: se.env.RunMode,
+) -> None:
     infile = make_file(MAGIC + GOOD[:6])
 
     assert se.msg.read_msg(infile, None, mode, {}) == (b"", True)
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
-def test_read_msg_records_everything_it_reads(mode):
+def test_read_msg_records_everything_it_reads(mode: se.env.RunMode) -> None:
     stream = MAGIC + GOOD + MAGIC + EMPTY
     infile = make_file(stream)
     recfile = io.BytesIO()
@@ -347,7 +385,7 @@ def test_read_msg_records_everything_it_reads(mode):
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
-def test_read_msg_counts_the_messages_it_reads(mode):
+def test_read_msg_counts_the_messages_it_reads(mode: se.env.RunMode) -> None:
     infile = make_file(MAGIC + GOOD)
     before = se.msg.MsgSeq.data_in
 
@@ -366,8 +404,10 @@ def test_read_msg_counts_the_messages_it_reads(mode):
         ),
     ],
 )
-def test_read_msg_keeps_track_of_its_state(mode, last_byte, length):
-    state = {}
+def test_read_msg_keeps_track_of_its_state(
+    mode: se.env.RunMode, last_byte: str, length: int
+) -> None:
+    state: dict[str, Any] = {}
 
     se.msg.read_msg(make_file(MAGIC + GOOD), None, mode, state)
 
@@ -378,7 +418,9 @@ def test_read_msg_keeps_track_of_its_state(mode, last_byte, length):
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
-def test_read_msg_logs_the_message_but_not_empty_ones(caplog, mode):
+def test_read_msg_logs_the_message_but_not_empty_ones(
+    caplog: pytest.LogCaptureFixture, mode: se.env.RunMode
+) -> None:
     log_all(caplog)
     infile = make_file(MAGIC + GOOD)
 
@@ -400,7 +442,9 @@ def test_read_msg_logs_the_message_but_not_empty_ones(caplog, mode):
 # --- reading recordings ------------------------------------------------------
 
 
-def test_read_msg_splits_a_recording_at_the_magic_numbers(golden, sample):
+def test_read_msg_splits_a_recording_at_the_magic_numbers(
+    golden: Callable[..., Any], sample: str
+) -> None:
     data = golden("rec", sample).read_bytes()
     recfile = io.BytesIO()
 
@@ -414,7 +458,9 @@ def test_read_msg_splits_a_recording_at_the_magic_numbers(golden, sample):
     assert recfile.getvalue() == data
 
 
-def test_recorded_messages_are_accepted_only_when_whole(golden, sample):
+def test_recorded_messages_are_accepted_only_when_whole(
+    golden: Callable[..., Any], sample: str
+) -> None:
     data = golden("rec", sample).read_bytes()
     results = read_all(make_file(data), None, run_mode(passive=True))
 
@@ -430,10 +476,10 @@ def test_recorded_messages_are_accepted_only_when_whole(golden, sample):
 # --- reading bytes -----------------------------------------------------------
 
 
-def test_read_bytes_reads_and_records(caplog):
+def test_read_bytes_reads_and_records(caplog: pytest.LogCaptureFixture) -> None:
     infile = make_file(b"abcdef")
     recfile = io.BytesIO()
-    state = {}
+    state: dict[str, Any] = {}
 
     data = se.msg.read_bytes(infile, recfile, 4, run_mode(passive=True), state)
 
@@ -445,7 +491,7 @@ def test_read_bytes_reads_and_records(caplog):
     assert not caplog.records
 
 
-def test_read_bytes_works_without_a_record_file():
+def test_read_bytes_works_without_a_record_file() -> None:
     infile = make_file(b"\x0a\xff")
 
     data = se.msg.read_bytes(infile, None, 2, run_mode(passive=True), {})
@@ -453,17 +499,19 @@ def test_read_bytes_works_without_a_record_file():
     assert data == b"\x0a\xff"
 
 
-def test_read_bytes_returns_bytes_for_any_buffer():
+def test_read_bytes_returns_bytes_for_any_buffer() -> None:
     infile = types.SimpleNamespace(read=lambda _size: bytearray(b"xy"))
 
-    data = se.msg.read_bytes(infile, None, 2, run_mode(passive=True), {})
+    data = se.msg.read_bytes(infile, None, 2, run_mode(passive=True), {})  # type: ignore[arg-type]  # a test double
 
     assert data == b"xy"
     assert type(data) is bytes
 
 
 @pytest.mark.parametrize("record", [True, False])
-def test_read_bytes_treats_the_end_of_file_as_empty(caplog, record):
+def test_read_bytes_treats_the_end_of_file_as_empty(
+    caplog: pytest.LogCaptureFixture, *, record: bool
+) -> None:
     caplog.set_level(logging.INFO, logger="se.msg")
     recfile = io.BytesIO() if record else None
 
@@ -473,12 +521,12 @@ def test_read_bytes_treats_the_end_of_file_as_empty(caplog, record):
 
     assert data == b""
     assert not messages(caplog, logging.INFO)
-    if record:
+    if recfile is not None:
         assert recfile.getvalue() == b""
 
 
-def test_read_bytes_keeps_the_last_byte_read_at_the_end_of_file():
-    state = {}
+def test_read_bytes_keeps_the_last_byte_read_at_the_end_of_file() -> None:
+    state: dict[str, Any] = {}
     infile = make_file(b"\x12\x34")
 
     se.msg.read_bytes(infile, None, 2, run_mode(passive=True), state)
@@ -488,20 +536,22 @@ def test_read_bytes_keeps_the_last_byte_read_at_the_end_of_file():
     assert state["lastByteRead"][1] == "34"
 
 
-def test_read_bytes_raises_a_read_error_instead_of_ending_the_data():
-    def read(_size):
+def test_read_bytes_raises_a_read_error_instead_of_ending_the_data() -> None:
+    def read(_size: int) -> None:
         msg = "disk on fire"
         raise OSError(msg)
 
     infile = types.SimpleNamespace(read=read)
 
     with pytest.raises(OSError, match="disk on fire"):
-        se.msg.read_bytes(infile, None, 3, run_mode(passive=True), {})
+        se.msg.read_bytes(infile, None, 3, run_mode(passive=True), {})  # type: ignore[arg-type]  # a test double
 
 
-def test_read_bytes_raises_a_failing_record_file_instead_of_ending_the_data():
+def test_read_bytes_raises_a_failing_record_file_instead_of_ending_the_data() -> (
+    None
+):
     class Failing(io.BytesIO):
-        def write(self, _data):
+        def write(self, _data: bytes) -> None:  # type: ignore[override]  # it only raises
             msg = "no space left"
             raise OSError(msg)
 
@@ -511,12 +561,14 @@ def test_read_bytes_raises_a_failing_record_file_instead_of_ending_the_data():
         )
 
 
-def test_read_bytes_waits_for_the_file_to_grow_when_following(monkeypatch):
+def test_read_bytes_waits_for_the_file_to_grow_when_following(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     infile = make_file()
     recfile = io.BytesIO()
     sleeps = []
 
-    def sleep(seconds):
+    def sleep(seconds: float) -> None:
         sleeps.append(seconds)
         if len(sleeps) == 3:  # somebody appends to the file
             position = infile.tell()
@@ -524,7 +576,7 @@ def test_read_bytes_waits_for_the_file_to_grow_when_following(monkeypatch):
             infile.seek(position)
 
     monkeypatch.setattr(time, "sleep", sleep)
-    state = {}
+    state: dict[str, Any] = {}
 
     data = se.msg.read_bytes(
         infile, recfile, 2, run_mode(passive=True, following=True), state
@@ -537,9 +589,9 @@ def test_read_bytes_waits_for_the_file_to_grow_when_following(monkeypatch):
 
 
 def test_read_bytes_does_not_wait_when_following_and_data_is_there(
-    monkeypatch,
-):
-    def sleep(_seconds):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def sleep(_seconds: float) -> None:
         pytest.fail("should not sleep")
 
     monkeypatch.setattr(time, "sleep", sleep)
@@ -551,8 +603,10 @@ def test_read_bytes_does_not_wait_when_following_and_data_is_there(
     assert data == b"\x05"
 
 
-def test_read_bytes_does_not_wait_when_not_following(monkeypatch):
-    def sleep(_seconds):
+def test_read_bytes_does_not_wait_when_not_following(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def sleep(_seconds: float) -> None:
         pytest.fail("should not sleep")
 
     monkeypatch.setattr(time, "sleep", sleep)
@@ -567,7 +621,9 @@ def test_read_bytes_does_not_wait_when_not_following(monkeypatch):
 
 
 @pytest.mark.parametrize("record", [True, False])
-def test_send_msg_writes_the_magic_number_and_the_message(record):
+def test_send_msg_writes_the_magic_number_and_the_message(
+    *, record: bool
+) -> None:
     outfile = make_file()
     recfile = io.BytesIO() if record else None
     msg = se.msg.format_msg(3, SRC, DST, FUNCTION, b"\x01")
@@ -575,11 +631,13 @@ def test_send_msg_writes_the_magic_number_and_the_message(record):
     se.msg.send_msg(outfile, msg, recfile)
 
     assert outfile.getvalue() == MAGIC + msg
-    if record:
+    if recfile is not None:
         assert recfile.getvalue() == MAGIC + msg
 
 
-def test_send_msg_counts_and_logs_the_messages(caplog):
+def test_send_msg_counts_and_logs_the_messages(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     log_all(caplog, logging.DEBUG)
     outfile = make_file()
     msg = se.msg.format_msg(3, SRC, DST, FUNCTION)
@@ -595,7 +653,7 @@ def test_send_msg_counts_and_logs_the_messages(caplog):
     ]
 
 
-def test_sent_message_can_be_read_again():
+def test_sent_message_can_be_read_again() -> None:
     outfile = make_file()
     se.msg.send_msg(
         outfile, se.msg.format_msg(9, DST, SRC, 0x0080, b"ok"), None
@@ -610,7 +668,7 @@ def test_sent_message_can_be_read_again():
     assert se.msg.parse_msg(msg) == (9, DST, SRC, 0x0080, b"ok")
 
 
-def test_record_msg_appends_to_the_file():
+def test_record_msg_appends_to_the_file() -> None:
     recfile = io.BytesIO()
 
     se.msg.record_msg(b"ab", recfile)
@@ -619,8 +677,8 @@ def test_record_msg_appends_to_the_file():
     assert recfile.getvalue() == b"abcd"
 
 
-def test_record_msg_without_a_file_does_nothing():
-    assert se.msg.record_msg(b"ab", None) is None
+def test_record_msg_without_a_file_does_nothing() -> None:
+    assert se.msg.record_msg(b"ab", None) is None  # type: ignore[func-returns-value]  # the test is that it is None
 
 
 # --- following a growing file ------------------------------------------------
@@ -631,10 +689,12 @@ PASSIVE = run_mode(passive=True)
 PASSIVE_FOLLOWING = run_mode(passive=True, following=True)
 
 
-def append_on_sleep(monkeypatch, infile, data):
+def append_on_sleep(
+    monkeypatch: pytest.MonkeyPatch, infile: io.BytesIO, data: bytes
+) -> list[Any]:
     sleeps = []
 
-    def sleep(seconds):
+    def sleep(seconds: float) -> None:
         sleeps.append(seconds)
         position = infile.tell()
         infile.seek(0, io.SEEK_END)
@@ -645,7 +705,9 @@ def append_on_sleep(monkeypatch, infile, data):
     return sleeps
 
 
-def test_read_msg_waits_for_the_header_when_following(monkeypatch):
+def test_read_msg_waits_for_the_header_when_following(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     infile = make_file()
     sleeps = append_on_sleep(monkeypatch, infile, MAGIC + GOOD)
 
@@ -653,7 +715,9 @@ def test_read_msg_waits_for_the_header_when_following(monkeypatch):
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
-def test_read_msg_waits_for_the_body_when_following(monkeypatch):
+def test_read_msg_waits_for_the_body_when_following(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     infile = make_file(MAGIC + GOOD[:16])
     sleeps = append_on_sleep(monkeypatch, infile, GOOD[16:])
 
@@ -661,7 +725,9 @@ def test_read_msg_waits_for_the_body_when_following(monkeypatch):
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
-def test_read_msg_waits_for_the_next_byte_when_following_passively(monkeypatch):
+def test_read_msg_waits_for_the_next_byte_when_following_passively(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     infile = make_file(b"abc")
     sleeps = append_on_sleep(monkeypatch, infile, MAGIC)
 
@@ -672,7 +738,9 @@ def test_read_msg_waits_for_the_next_byte_when_following_passively(monkeypatch):
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
-def test_read_bytes_waits_for_the_length_asked_for_when_following(monkeypatch):
+def test_read_bytes_waits_for_the_length_asked_for_when_following(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     infile = make_file()
     append_on_sleep(monkeypatch, infile, b"\x01\x02\x03")
 
@@ -685,7 +753,7 @@ def test_read_bytes_waits_for_the_length_asked_for_when_following(monkeypatch):
 # --- long messages and short messages ----------------------------------------
 
 
-def test_read_msg_reads_a_body_longer_than_32767_bytes():
+def test_read_msg_reads_a_body_longer_than_32767_bytes() -> None:
     big = frame(5, bytes(0x9000))
     infile = make_file(MAGIC + big + b"tail")
 
@@ -693,7 +761,9 @@ def test_read_msg_reads_a_body_longer_than_32767_bytes():
     assert infile.read() == b"tail"
 
 
-def test_read_msg_logs_a_message_of_one_byte(caplog):
+def test_read_msg_logs_a_message_of_one_byte(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     log_all(caplog)
     infile = make_file(b"x" + MAGIC)
 

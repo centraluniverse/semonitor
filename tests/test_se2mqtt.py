@@ -4,7 +4,7 @@ import sys
 import time
 import types
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, Literal, Self
 
 import pytest
 
@@ -29,50 +29,56 @@ class InputExhausted(BaseException):
 
 
 class Input:
-    def __init__(self, lines):
+    def __init__(self, lines: list[str]) -> None:
         self.lines = list(lines)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_exc):
+    def __exit__(self, *_exc: object) -> Literal[False]:
         return False
 
-    def readline(self):
+    def readline(self) -> str:
         if not self.lines:
             raise InputExhausted
         return self.lines.pop(0)
 
 
 class FakeClient:
-    instances: ClassVar[list] = []
-    fail_on = None
+    instances: ClassVar[list[FakeClient]] = []
+    fail_on: str | None = None
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.args = args
         self.kwargs = kwargs
-        self.calls = []
+        self.calls: list[Any] = []
         FakeClient.instances.append(self)
 
-    def username_pw_set(self, user, password=None):
+    def username_pw_set(self, user: str, password: str | None = None) -> None:
         self.calls.append(("username_pw_set", user, password))
 
-    def connect(self, host, *_args, **_kwargs):
+    def connect(self, host: str, *_args: Any, **_kwargs: Any) -> None:
         self.calls.append(("connect", host))
         if FakeClient.fail_on == "connect":
             msg = "broker is down"
             raise ConnectionRefusedError(msg)
 
-    def publish(self, topic, payload=None, *_args, **_kwargs):
+    def publish(
+        self,
+        topic: str,
+        payload: str | None = None,
+        *_args: Any,
+        **_kwargs: Any,
+    ) -> None:
         self.calls.append(("publish", topic, payload))
         if FakeClient.fail_on == "publish":
             msg = "publish failed"
             raise OSError(msg)
 
-    def disconnect(self):
+    def disconnect(self) -> None:
         self.calls.append(("disconnect",))
 
-    def names(self):
+    def names(self) -> list[str]:
         return [call[0] for call in self.calls]
 
 
@@ -81,14 +87,14 @@ pytestmark = pytest.mark.usefixtures("broker")
 
 
 @pytest.fixture
-def broker(monkeypatch):
+def broker(monkeypatch: pytest.MonkeyPatch) -> Any:
     FakeClient.instances = []
     FakeClient.fail_on = None
-    client = types.ModuleType("paho.mqtt.client")
+    client: Any = types.ModuleType("paho.mqtt.client")
     client.Client = FakeClient
-    mqtt = types.ModuleType("paho.mqtt")
+    mqtt: Any = types.ModuleType("paho.mqtt")
     mqtt.client = client
-    paho = types.ModuleType("paho")
+    paho: Any = types.ModuleType("paho")
     paho.mqtt = mqtt
     monkeypatch.setitem(sys.modules, "paho", paho)
     monkeypatch.setitem(sys.modules, "paho.mqtt", mqtt)
@@ -98,13 +104,15 @@ def broker(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def conversion_on_the_path(monkeypatch):
+def conversion_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
     # A script finds its common.py next to itself, runpy does not add that.
     monkeypatch.syspath_prepend(str(CONVERSION))
     monkeypatch.delitem(sys.modules, "common", raising=False)
 
 
-def run_se2mqtt(monkeypatch, lines, *args):
+def run_se2mqtt(
+    monkeypatch: pytest.MonkeyPatch, lines: list[str], *args: Any
+) -> list[FakeClient]:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *args])
     monkeypatch.setattr(sys, "stdin", Input(lines))
     with pytest.raises(InputExhausted):
@@ -112,7 +120,7 @@ def run_se2mqtt(monkeypatch, lines, *args):
     return FakeClient.instances
 
 
-def published(clients):
+def published(clients: list[FakeClient]) -> list[Any]:
     return [
         json.loads(call[2])
         for client in clients
@@ -121,11 +129,15 @@ def published(clients):
     ]
 
 
-def inverter(**attrs):
+def inverter(**attrs: Any) -> dict[str, float]:
     return {"Eac": 5.0, "Pac": 100.0, "Vac": 240.0, **attrs}
 
 
-def line(inverters=None, optimizers=None, events=None):
+def line(
+    inverters: dict[str, dict[str, float]] | None = None,
+    optimizers: dict[str, dict[str, float]] | None = None,
+    events: dict[str, dict[str, int]] | None = None,
+) -> str:
     return (
         json.dumps(
             {
@@ -142,8 +154,8 @@ def line(inverters=None, optimizers=None, events=None):
 
 
 def test_the_state_is_published_to_the_topic_with_the_given_credentials(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clients = run_se2mqtt(monkeypatch, [line({"I1": inverter()})], *ALL_OPTIONS)
 
     (client,) = clients
@@ -154,7 +166,9 @@ def test_the_state_is_published_to_the_topic_with_the_given_credentials(
     assert client.names()[-1] == "disconnect"
 
 
-def test_the_payload_is_json_with_the_inverters_and_optimizers(monkeypatch):
+def test_the_payload_is_json_with_the_inverters_and_optimizers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clients = run_se2mqtt(
         monkeypatch,
         [line({"I1": inverter()}, {"O1": {"Vmod": 30.0}})],
@@ -166,7 +180,9 @@ def test_the_payload_is_json_with_the_inverters_and_optimizers(monkeypatch):
     ]
 
 
-def test_every_line_is_published_as_the_state_so_far(monkeypatch):
+def test_every_line_is_published_as_the_state_so_far(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clients = run_se2mqtt(
         monkeypatch,
         [
@@ -187,7 +203,9 @@ def test_every_line_is_published_as_the_state_so_far(monkeypatch):
     assert states[2]["inverters"]["I2"]["Pac"] == 2.0
 
 
-def test_the_connection_is_made_again_for_each_message(monkeypatch):
+def test_the_connection_is_made_again_for_each_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clients = run_se2mqtt(
         monkeypatch,
         [line({"I1": inverter()}), line({"I1": inverter()})],
@@ -201,7 +219,9 @@ def test_the_connection_is_made_again_for_each_message(monkeypatch):
 # --- events ------------------------------------------------------------------
 
 
-def test_an_event_zeroes_the_energy_and_power_of_all_inverters(monkeypatch):
+def test_an_event_zeroes_the_energy_and_power_of_all_inverters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clients = run_se2mqtt(
         monkeypatch,
         [
@@ -218,7 +238,9 @@ def test_an_event_zeroes_the_energy_and_power_of_all_inverters(monkeypatch):
         assert state[ident]["Vac"] == 240.0
 
 
-def test_without_an_event_nothing_is_zeroed(monkeypatch):
+def test_without_an_event_nothing_is_zeroed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clients = run_se2mqtt(monkeypatch, [line({"I1": inverter()})], *ALL_OPTIONS)
 
     assert published(clients)[0]["inverters"]["I1"]["Pac"] == 100.0
@@ -229,8 +251,10 @@ def test_without_an_event_nothing_is_zeroed(monkeypatch):
 
 @pytest.mark.parametrize("failing_call", ["connect", "publish"])
 def test_a_broker_that_fails_is_reported_and_does_not_stop_the_converter(
-    monkeypatch, capsys, failing_call
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failing_call: str,
+) -> None:
     FakeClient.fail_on = failing_call
 
     clients = run_se2mqtt(
@@ -243,7 +267,7 @@ def test_a_broker_that_fails_is_reported_and_does_not_stop_the_converter(
     assert "MQTT Exception" in capsys.readouterr().err
 
 
-def test_invalid_json_is_an_error(monkeypatch):
+def test_invalid_json_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *ALL_OPTIONS])
     monkeypatch.setattr(sys, "stdin", Input(["not json\n"]))
 
@@ -254,7 +278,9 @@ def test_invalid_json_is_an_error(monkeypatch):
 # Without -t (or the others) there is nowhere to publish to. This has to be
 # reported, and not end in a NameError after the first message was read.
 @pytest.mark.xfail(strict=True, reason="Issue #22")
-def test_the_options_are_all_required_to_publish(monkeypatch):
+def test_the_options_are_all_required_to_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), "-c", "client"])
     monkeypatch.setattr(sys, "stdin", Input([line({"I1": inverter()})]))
 

@@ -3,8 +3,13 @@ import shlex
 import sys
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 UTILITIES = Path(__file__).resolve().parent.parent / "utilities"
 SCRIPT = UTILITIES / "se2influx.py"
@@ -12,7 +17,7 @@ WRAPPER = Path(__file__).resolve().parent.parent / "scripts" / "se2influx.sh"
 
 
 class FakeInfluxClient:
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         self.kwargs = kwargs
 
 
@@ -21,16 +26,19 @@ pytestmark = pytest.mark.usefixtures("influxdb")
 
 
 @pytest.fixture
-def influxdb(monkeypatch):
-    module = types.ModuleType("influxdb")
-    module.InfluxDBClient = FakeInfluxClient
-    monkeypatch.setitem(sys.modules, "influxdb", module)
-    return module
+def influxdb(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    fake: Any = types.ModuleType("influxdb")
+    fake.InfluxDBClient = FakeInfluxClient
+    monkeypatch.setitem(sys.modules, "influxdb", fake)
+    loaded: types.ModuleType = fake
+    return loaded
 
 
 @pytest.fixture
-def se():
+def se() -> types.ModuleType:
     spec = importlib.util.spec_from_file_location("se2influx_process", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -46,8 +54,10 @@ def se():
 
 
 @pytest.fixture
-def parse(se, monkeypatch):
-    def run(*args):
+def parse(
+    se: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Any]:
+    def run(*args: str) -> Any:
         monkeypatch.setattr(sys, "argv", ["se2influx.py", *args])
         return se.parse_args()
 
@@ -55,7 +65,7 @@ def parse(se, monkeypatch):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #90")
-def test_the_defaults(parse):
+def test_the_defaults(parse: Callable[..., Any]) -> None:
     args = parse()
 
     assert args.host == "localhost"
@@ -77,7 +87,7 @@ def test_the_defaults(parse):
     assert args.debug is False
 
 
-def test_every_option_can_be_given(parse):
+def test_every_option_can_be_given(parse: Callable[..., Any]) -> None:
     args = parse(
         "--host", "influx.lan",
         "--port", "9999",
@@ -124,26 +134,32 @@ def test_every_option_can_be_given(parse):
     ],
 )
 @pytest.mark.xfail(strict=True, reason="Issue #27")
-def test_numeric_options_are_numbers(parse, option, attribute, value):
+def test_numeric_options_are_numbers(
+    parse: Callable[..., Any], option: str, attribute: str, value: int
+) -> None:
     assert getattr(parse(option, str(value)), attribute) == value
 
 
 @pytest.mark.parametrize("option", ["--timeout", "--stat_timer_secs"])
-def test_options_that_must_be_whole_numbers_refuse_text(parse, option):
+def test_options_that_must_be_whole_numbers_refuse_text(
+    parse: Callable[..., Any], option: str
+) -> None:
     with pytest.raises(SystemExit) as exit_:
         parse(option, "soon")
 
     assert exit_.value.code == 2
 
 
-def test_unknown_options_are_refused(parse):
+def test_unknown_options_are_refused(parse: Callable[..., Any]) -> None:
     with pytest.raises(SystemExit) as exit_:
         parse("--no-such-option")
 
     assert exit_.value.code == 2
 
 
-def test_help_lists_the_defaults(parse, capsys):
+def test_help_lists_the_defaults(
+    parse: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as exit_:
         parse("--help")
 
@@ -151,7 +167,9 @@ def test_help_lists_the_defaults(parse, capsys):
     assert "8086" in capsys.readouterr().out
 
 
-def test_the_options_of_the_wrapper_script_are_all_accepted(parse):
+def test_the_options_of_the_wrapper_script_are_all_accepted(
+    parse: Callable[..., Any],
+) -> None:
     text = WRAPPER.read_text()
     command = text[text.index("se2influx.py") + len("se2influx.py") :]
     command = command.split("\n\n")[0].replace("\\\n", " ").splitlines()[0]

@@ -3,9 +3,13 @@ import runpy
 import socketserver
 import sys
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
 
 SCRIPT = (
     Path(__file__).resolve().parent.parent
@@ -17,7 +21,7 @@ SCRIPT = (
 # Give the script an untouched root logger, as basicConfig needs, and put
 # everything back afterwards.
 @pytest.fixture
-def root_logging():
+def root_logging() -> Iterator[logging.Logger]:
     root = logging.getLogger()
     handlers = root.handlers[:]
     level = root.level
@@ -31,8 +35,10 @@ def root_logging():
 
 
 @pytest.fixture
-def load(root_logging, monkeypatch):
-    def run(run_name="tiny_syslog_server"):
+def load(
+    root_logging: logging.Logger, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Any]:
+    def run(run_name: str = "tiny_syslog_server") -> dict[str, Any]:
         # pytest adds its own handlers to the root logger during the test, and
         # logging.basicConfig does nothing when there are handlers.
         for handler in root_logging.handlers[:]:
@@ -43,32 +49,41 @@ def load(root_logging, monkeypatch):
     return run
 
 
-def log_text(workdir):
+def log_text(workdir: Path) -> str:
     for handler in logging.getLogger().handlers:
         handler.flush()
     return (workdir / "logFiles" / "syslog.log").read_text()
 
 
 class Handler:
-    def __init__(self, handler_class, data, address=("192.0.2.7", 40000)):
+    def __init__(
+        self,
+        handler_class: Any,
+        data: bytes,
+        address: tuple[str, int] = ("192.0.2.7", 40000),
+    ) -> None:
         self.handler = handler_class.__new__(handler_class)
         self.handler.request = (data, object())
         self.handler.client_address = address
 
-    def handle(self):
+    def handle(self) -> None:
         self.handler.handle()
 
 
 # --- set up ------------------------------------------------------------------
 
 
-def test_the_log_directory_is_created_when_it_does_not_exist(workdir, load):
+def test_the_log_directory_is_created_when_it_does_not_exist(
+    workdir: Path, load: Callable[..., Any]
+) -> None:
     load()
 
     assert (workdir / "logFiles").is_dir()
 
 
-def test_an_existing_log_directory_and_log_are_kept(workdir, load):
+def test_an_existing_log_directory_and_log_are_kept(
+    workdir: Path, load: Callable[..., Any]
+) -> None:
     (workdir / "logFiles").mkdir()
     (workdir / "logFiles" / "syslog.log").write_text("earlier message\n")
 
@@ -78,13 +93,15 @@ def test_an_existing_log_directory_and_log_are_kept(workdir, load):
     assert log_text(workdir) == "earlier message\nnew message\n"
 
 
-def test_the_log_file_is_in_the_log_directory(load):
+def test_the_log_file_is_in_the_log_directory(load: Callable[..., Any]) -> None:
     namespace = load()
 
     assert namespace["LOG_FILE"] == f"{namespace['LOG_DIR']}/syslog.log"
 
 
-def test_the_server_listens_on_the_syslog_port_on_localhost(load):
+def test_the_server_listens_on_the_syslog_port_on_localhost(
+    load: Callable[..., Any],
+) -> None:
     namespace = load()
 
     assert namespace["PORT"] == 514
@@ -94,7 +111,9 @@ def test_the_server_listens_on_the_syslog_port_on_localhost(load):
 # --- handler -----------------------------------------------------------------
 
 
-def test_a_message_is_logged_to_the_file_as_it_was_received(workdir, load):
+def test_a_message_is_logged_to_the_file_as_it_was_received(
+    workdir: Path, load: Callable[..., Any]
+) -> None:
     namespace = load()
 
     Handler(
@@ -104,7 +123,9 @@ def test_a_message_is_logged_to_the_file_as_it_was_received(workdir, load):
     assert log_text(workdir) == "<13>Jan  1 12:00:00 host app: hello\n"
 
 
-def test_messages_are_appended_in_order(workdir, load):
+def test_messages_are_appended_in_order(
+    workdir: Path, load: Callable[..., Any]
+) -> None:
     namespace = load()
 
     for text in (b"one", b"two", b"three"):
@@ -113,7 +134,9 @@ def test_messages_are_appended_in_order(workdir, load):
     assert log_text(workdir).splitlines() == ["one", "two", "three"]
 
 
-def test_surrounding_whitespace_is_removed(workdir, load):
+def test_surrounding_whitespace_is_removed(
+    workdir: Path, load: Callable[..., Any]
+) -> None:
     namespace = load()
 
     Handler(namespace["SyslogUDPHandler"], b"  padded message \r\n").handle()
@@ -121,7 +144,9 @@ def test_surrounding_whitespace_is_removed(workdir, load):
     assert log_text(workdir) == "padded message\n"
 
 
-def test_the_message_is_shown_with_the_address_of_the_sender(load, capsys):
+def test_the_message_is_shown_with_the_address_of_the_sender(
+    load: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     namespace = load()
 
     Handler(
@@ -135,7 +160,9 @@ def test_the_message_is_shown_with_the_address_of_the_sender(load, capsys):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #84")
-def test_a_message_that_is_not_valid_utf8_is_still_logged(workdir, load):
+def test_a_message_that_is_not_valid_utf8_is_still_logged(
+    workdir: Path, load: Callable[..., Any]
+) -> None:
     namespace = load()
 
     Handler(namespace["SyslogUDPHandler"], b"na\xefve broken \xff").handle()
@@ -143,7 +170,9 @@ def test_a_message_that_is_not_valid_utf8_is_still_logged(workdir, load):
     assert "broken" in log_text(workdir)
 
 
-def test_an_empty_message_does_not_break_the_handler(workdir, load):
+def test_an_empty_message_does_not_break_the_handler(
+    workdir: Path, load: Callable[..., Any]
+) -> None:
     namespace = load()
 
     Handler(namespace["SyslogUDPHandler"], b"").handle()
@@ -151,7 +180,9 @@ def test_an_empty_message_does_not_break_the_handler(workdir, load):
     assert log_text(workdir) == "\n"
 
 
-def test_the_handler_is_a_datagram_request_handler(load):
+def test_the_handler_is_a_datagram_request_handler(
+    load: Callable[..., Any],
+) -> None:
     namespace = load()
 
     assert issubclass(
@@ -163,30 +194,32 @@ def test_the_handler_is_a_datagram_request_handler(load):
 
 
 class FakeServer:
-    created: ClassVar[list] = []
-    action = None
+    created: ClassVar[list[Any]] = []
+    action: BaseException | None = None
 
-    def __init__(self, address, handler):
+    def __init__(self, address: tuple[str, int], handler: Any) -> None:
         self.address = address
         self.handler = handler
-        self.poll_interval = None
+        self.poll_interval: float | None = None
         FakeServer.created.append(self)
 
-    def serve_forever(self, poll_interval=0.5):
+    def serve_forever(self, poll_interval: float = 0.5) -> None:
         self.poll_interval = poll_interval
         if FakeServer.action is not None:
             raise FakeServer.action
 
 
 @pytest.fixture
-def fake_server(monkeypatch):
+def fake_server(monkeypatch: pytest.MonkeyPatch) -> Any:
     FakeServer.created = []
     FakeServer.action = None
     monkeypatch.setattr(socketserver, "UDPServer", FakeServer)
     return FakeServer
 
 
-def test_main_serves_the_handler_on_the_configured_address(load, fake_server):
+def test_main_serves_the_handler_on_the_configured_address(
+    load: Callable[..., Any], fake_server: Any
+) -> None:
     namespace = load("__main__")
 
     (server,) = fake_server.created
@@ -195,13 +228,19 @@ def test_main_serves_the_handler_on_the_configured_address(load, fake_server):
     assert server.poll_interval == 0.5
 
 
-def test_importing_does_not_start_a_server(load, fake_server):
+def test_importing_does_not_start_a_server(
+    load: Callable[..., Any], fake_server: Any
+) -> None:
     load("tiny_syslog_server")
 
     assert fake_server.created == []
 
 
-def test_control_c_stops_the_server_with_a_message(load, fake_server, capsys):
+def test_control_c_stops_the_server_with_a_message(
+    load: Callable[..., Any],
+    fake_server: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     fake_server.action = KeyboardInterrupt()
 
     load("__main__")
@@ -212,8 +251,10 @@ def test_control_c_stops_the_server_with_a_message(load, fake_server, capsys):
 @pytest.mark.parametrize(
     "error", [PermissionError("port 514"), OSError("in use")]
 )
-def test_failing_to_bind_is_not_hidden(load, monkeypatch, error):
-    def refuse(_address, _handler):
+def test_failing_to_bind_is_not_hidden(
+    load: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, error: Any
+) -> None:
+    def refuse(_address: tuple[str, int], _handler: Any) -> None:
         raise error
 
     monkeypatch.setattr(socketserver, "UDPServer", refuse)
@@ -222,7 +263,9 @@ def test_failing_to_bind_is_not_hidden(load, monkeypatch, error):
         load("__main__")
 
 
-def test_a_system_exit_is_passed_on(load, fake_server):
+def test_a_system_exit_is_passed_on(
+    load: Callable[..., Any], fake_server: Any
+) -> None:
     fake_server.action = SystemExit(3)
 
     with pytest.raises(SystemExit) as exit_:

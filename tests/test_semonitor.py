@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import serial
@@ -20,6 +21,11 @@ import se.logutils
 import se.msg
 
 from .conftest import GOLDEN_DIR, SAMPLES, is_whole
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from types import ModuleType
+
 
 ROOT = Path(__file__).resolve().parent.parent
 SEMONITOR = ROOT / "semonitor.py"
@@ -49,30 +55,30 @@ class StopLoopError(Exception):
 
 
 class FakeLine:
-    def __init__(self, incoming=b"", name="<fake>"):
+    def __init__(self, incoming: bytes = b"", name: str = "<fake>") -> None:
         self.name = name
         self.incoming = io.BytesIO(incoming)
         self.written = bytearray()
         self.closed = False
 
-    def read(self, size=-1):
+    def read(self, size: int = -1) -> bytes:
         return self.incoming.read(size)
 
-    def write(self, data):
+    def write(self, data: bytes) -> int:
         self.written += data
         return len(data)
 
-    def flush(self):
+    def flush(self) -> None:
         return None
 
-    def close(self):
+    def close(self) -> None:
         self.closed = True
 
 
 # A serial port never returns an empty read, it waits. The data ends like a
 # device that is unplugged: the read raises.
 class FakeSerialLine(FakeLine):
-    def read(self, size=-1):
+    def read(self, size: int = -1) -> bytes:
         data = super().read(size)
         if not data:
             msg = "device reports readiness to read but returned no data"
@@ -82,12 +88,12 @@ class FakeSerialLine(FakeLine):
 
 # A serial port with no more data waits, until the test releases it.
 class HeldSerialLine(FakeSerialLine):
-    def __init__(self, incoming=b"", name="<fake>"):
+    def __init__(self, incoming: bytes = b"", name: str = "<fake>") -> None:
         super().__init__(incoming, name)
         self.at_end = threading.Event()
         self.released = threading.Event()
 
-    def read(self, size=-1):
+    def read(self, size: int = -1) -> bytes:
         if self.incoming.tell() == len(self.incoming.getvalue()):
             self.at_end.set()
             self.released.wait()
@@ -99,55 +105,57 @@ class NamedBytesIO(io.BytesIO):
 
 
 class FakeTimer:
-    def __init__(self, interval, function):
+    def __init__(self, interval: int, function: Callable[..., Any]) -> None:
         self.interval = interval
         self.function = function
         self.started = False
         self.canceled = False
 
-    def start(self):
+    def start(self) -> None:
         self.started = True
 
-    def cancel(self):
+    def cancel(self) -> None:
         self.canceled = True
 
 
 class FakeEvent:
-    def __init__(self):
+    def __init__(self) -> None:
         self.flag = False
         self.waits = 0
         self.on_wait = None
 
-    def set(self):
+    def set(self) -> None:
         self.flag = True
 
-    def clear(self):
+    def clear(self) -> None:
         self.flag = False
 
-    def is_set(self):
+    def is_set(self) -> bool:
         return self.flag
 
-    def wait(self):
+    def wait(self) -> None:
         self.waits += 1
         if self.on_wait:
             self.on_wait()
 
 
 class NoWaitEvent(threading.Event):
-    def wait(self, *_args, **_kwargs):
+    def wait(self, *_args: Any, **_kwargs: Any) -> bool:
         return self.is_set()
 
 
-def load_semonitor():
+def load_semonitor() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "semonitor_under_test", SEMONITOR
     )
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def make_mode(**changes):
+def make_mode(**changes: Any) -> se.env.RunMode:
     mode = {
         "serial_device": False,
         "serial_type": None,
@@ -158,7 +166,7 @@ def make_mode(**changes):
     return se.env.RunMode(**{**mode, **changes})
 
 
-def make_args(**changes):
+def make_args(**changes: Any) -> SimpleNamespace:
     args = {
         "xerror": False,
         "commands": [],
@@ -167,7 +175,7 @@ def make_args(**changes):
     return SimpleNamespace(**{**args, **changes})
 
 
-def make_files():
+def make_files() -> SimpleNamespace:
     return SimpleNamespace(
         line=FakeLine(),
         rec=io.BytesIO(),
@@ -185,43 +193,49 @@ MASTER_MODE = make_mode(
 COMMAND_MODE = LISTEN_MODE
 
 
-def frame(function, data=b"", seq=7, source=SLAVE, dest=MASTER_ADDR):
+def frame(
+    function: int,
+    data: bytes = b"",
+    seq: int = 7,
+    source: int = SLAVE,
+    dest: int = MASTER_ADDR,
+) -> bytes:
     return bytes(se.msg.format_msg(seq, source, dest, function, data))
 
 
-def corrupt(msg):
+def corrupt(msg: bytes) -> bytes:
     damaged = bytearray(msg)
     damaged[-1] ^= 0xFF
     return bytes(damaged)
 
 
 @functools.cache
-def recorded_messages(recording):
+def recorded_messages(recording: str) -> tuple[Any, ...]:
     data = (GOLDEN_DIR / "rec" / f"{recording}.rec").read_bytes()
     return tuple(data.split(MAGIC))
 
 
-def fields(msg):
+def fields(msg: bytes) -> tuple[int, int, int, int]:
     (_, _, seq, source, dest, function) = HEADER.unpack(msg[: HEADER.size])
     return seq, source, dest, function
 
 
-def function_of(msg):
+def function_of(msg: bytes) -> int | None:
     if len(msg) < HEADER.size:
         return None
     return fields(msg)[3]
 
 
-def carries_data(msg):
+def carries_data(msg: bytes) -> bool:
     return len(se.msg.parse_msg(msg)[4]) > 0
 
 
-def carries_no_data(msg):
+def carries_no_data(msg: bytes) -> bool:
     return not carries_data(msg)
 
 
 # A reply has the sequence number of its request, and the addresses swapped.
-def answers(request, reply):
+def answers(request: bytes, reply: bytes) -> bool:
     if len(reply) < HEADER.size:
         return False
     (seq, source, dest, _) = fields(request)
@@ -229,7 +243,9 @@ def answers(request, reply):
     return (reply_seq, reply_source, reply_dest) == (seq, dest, source)
 
 
-def _index_of(recording, function, want):
+def _index_of(
+    recording: str, function: int, want: Callable[..., Any]
+) -> int | None:
     messages = recorded_messages(recording)
     for index, msg in enumerate(messages[:-1]):
         if function_of(msg) != function or not want(msg):
@@ -244,7 +260,9 @@ def _index_of(recording, function, want):
 
 # The first message of a function that passes want, and the message after it:
 # the reply, for the requests that the master answers.
-def recorded_exchange(recording, function, want=lambda _msg: True):
+def recorded_exchange(
+    recording: str, function: int, want: Callable[..., Any] = lambda _msg: True
+) -> tuple[bytes, bytes]:
     index = _index_of(recording, function, want)
     if index is None:
         msg = f"{function:#06x} is not in {recording}"
@@ -253,7 +271,9 @@ def recorded_exchange(recording, function, want=lambda _msg: True):
     return messages[index], messages[index + 1]
 
 
-def first_exchanges(function, want=lambda _msg: True):
+def first_exchanges(
+    function: int, want: Callable[..., Any] = lambda _msg: True
+) -> list[tuple[str, bytes, bytes]]:
     return [
         (recording, *recorded_exchange(recording, function, want))
         for recording in SAMPLES
@@ -262,7 +282,12 @@ def first_exchanges(function, want=lambda _msg: True):
 
 
 # The recording is only part of the arguments when the test needs it.
-def cases(label, found, *, keep_recording=False):
+def cases(
+    label: str,
+    found: list[tuple[str, bytes, bytes]],
+    *,
+    keep_recording: bool = False,
+) -> list[pytest.ParameterSet]:
     skip = 0 if keep_recording else 1
     return [
         pytest.param(*case[skip:], id=f"{label}-{case[0]}") for case in found
@@ -270,18 +295,20 @@ def cases(label, found, *, keep_recording=False):
 
 
 # A TZ string for an offset in seconds east of UTC.
-def posix_zone(offset):
+def posix_zone(offset: int) -> str:
     sign = "-" if offset >= 0 else "+"
     hours, rest = divmod(abs(offset), 3600)
     return f"UTC{sign}{hours}:{rest // 60:02d}"
 
 
-def first_json_line(golden, recording):
+def first_json_line(golden: Callable[..., Path], recording: str) -> bytes:
     path = golden("json", recording)
     return path.read_bytes().splitlines(keepends=True)[0]
 
 
-def fake_time(now=FROZEN_TIME, sleep=None):
+def fake_time(
+    now: float = FROZEN_TIME, sleep: Callable[..., Any] | None = None
+) -> SimpleNamespace:
     return SimpleNamespace(
         time=lambda: now,
         localtime=lambda: time.localtime(now),
@@ -290,24 +317,32 @@ def fake_time(now=FROZEN_TIME, sleep=None):
     )
 
 
-def set_zone(monkeypatch, zone):
+def set_zone(monkeypatch: pytest.MonkeyPatch, zone: str) -> None:
     monkeypatch.setenv("TZ", zone)
     time.tzset()
 
 
-def fake_bus(sm, monkeypatch):
+def fake_bus(
+    sm: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> SimpleNamespace:
     bus = SimpleNamespace(timers=[], event=FakeEvent())
 
-    def make_timer(interval, function):
-        bus.timers.append(FakeTimer(interval, function))
-        return bus.timers[-1]
+    def make_timer(interval: int, function: Callable[..., Any]) -> FakeTimer:
+        timer = FakeTimer(interval, function)
+        bus.timers.append(timer)
+        return timer
 
     monkeypatch.setattr(threading, "Timer", make_timer)
     monkeypatch.setattr(sm, "master_event", bus.event)
     return bus
 
 
-def process(sm, msg, files, mode=MASTER_MODE):
+def process(
+    sm: ModuleType,
+    msg: bytes,
+    files: SimpleNamespace,
+    mode: se.env.RunMode = MASTER_MODE,
+) -> None:
     sm.process_msg(
         msg,
         make_args(),
@@ -317,7 +352,12 @@ def process(sm, msg, files, mode=MASTER_MODE):
     )
 
 
-def read(sm, files, mode=PASSIVE_MODE, **changes):
+def read(
+    sm: ModuleType,
+    files: SimpleNamespace,
+    mode: se.env.RunMode = PASSIVE_MODE,
+    **changes: Any,
+) -> None:
     sm.read_data(
         make_args(**changes),
         mode,
@@ -326,10 +366,12 @@ def read(sm, files, mode=PASSIVE_MODE, **changes):
     )
 
 
-def install_serial(monkeypatch, line):
+def install_serial(
+    monkeypatch: pytest.MonkeyPatch, line: FakeSerialLine | HeldSerialLine
+) -> list[Any]:
     opened = []
 
-    def open_port(name, baudrate):
+    def open_port(name: str, baudrate: int) -> FakeSerialLine | HeldSerialLine:
         opened.append((name, baudrate))
         return line
 
@@ -342,15 +384,15 @@ def install_serial(monkeypatch, line):
     return opened
 
 
-def patch_threads(monkeypatch):
+def patch_threads(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     threads = SimpleNamespace(real=[], stubbed=[])
 
     class SelectiveThread(threading.Thread):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self.spec = kwargs
 
-        def start(self):
+        def start(self) -> None:
             if self.name == "master thread":
                 threads.stubbed.append(self)
             else:
@@ -361,24 +403,30 @@ def patch_threads(monkeypatch):
     return threads
 
 
-def join_threads(threads):
+def join_threads(threads: SimpleNamespace) -> None:
     for thread in threads.real:
         thread.join(timeout=5)
         assert not thread.is_alive()
 
 
-def join_on_sleep(monkeypatch, threads):
+def join_on_sleep(
+    monkeypatch: pytest.MonkeyPatch, threads: SimpleNamespace
+) -> None:
     # the read thread ends with its line, so the program ends as it waits
 
-    def sleep(_seconds):
+    def sleep(_seconds: int) -> None:
         join_threads(threads)
 
     monkeypatch.setattr(time, "sleep", sleep)
 
 
-def interrupt_on_sleep(monkeypatch, threads, *held):
+def interrupt_on_sleep(
+    monkeypatch: pytest.MonkeyPatch,
+    threads: SimpleNamespace,
+    *held: HeldSerialLine,
+) -> None:
 
-    def sleep(_seconds):
+    def sleep(_seconds: int) -> None:
         for line in held:  # release only once all the data is read
             assert line.at_end.wait(timeout=60)
             line.released.set()
@@ -389,12 +437,12 @@ def interrupt_on_sleep(monkeypatch, threads, *held):
 
 
 @pytest.fixture
-def sm():
+def sm() -> ModuleType:
     return load_semonitor()
 
 
 @pytest.fixture
-def files():
+def files() -> SimpleNamespace:
     return make_files()
 
 
@@ -405,7 +453,13 @@ def files():
     ("code", "level", "msg"),
     [(0, logging.INFO, "all done"), (3, logging.ERROR, "it broke")],
 )
-def test_terminate_exits_and_logs_the_reason(sm, caplog, code, level, msg):
+def test_terminate_exits_and_logs_the_reason(
+    sm: ModuleType,
+    caplog: pytest.LogCaptureFixture,
+    code: int,
+    level: int,
+    msg: str,
+) -> None:
     with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as exit_:
         sm.terminate(code, msg)
 
@@ -413,7 +467,7 @@ def test_terminate_exits_and_logs_the_reason(sm, caplog, code, level, msg):
     assert caplog.record_tuples == [("semonitor_under_test", level, msg)]
 
 
-def test_terminate_defaults_to_success(sm):
+def test_terminate_defaults_to_success(sm: ModuleType) -> None:
     with pytest.raises(SystemExit) as exit_:
         sm.terminate()
 
@@ -436,7 +490,12 @@ def test_terminate_defaults_to_success(sm):
         ],
     ],
 )
-def test_message_without_function_is_ignored(sm, files, caplog, msg):
+def test_message_without_function_is_ignored(
+    sm: ModuleType,
+    files: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    msg: bytes,
+) -> None:
     with caplog.at_level(se.logutils.LOG_LEVEL_DATA):
         process(sm, msg, files)
 
@@ -454,8 +513,13 @@ def test_message_without_function_is_ignored(sm, files, caplog, msg):
     ),
 )
 def test_performance_data_is_written_as_json(
-    sm, files, golden, recording, req, _reply
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    golden: Callable[..., Any],
+    recording: str,
+    req: bytes,
+    _reply: bytes,
+) -> None:
     process(sm, req, files, PASSIVE_MODE)
 
     assert files.out.getvalue() == first_json_line(golden, recording)
@@ -465,7 +529,9 @@ def test_performance_data_is_written_as_json(
     ("req", "_reply"),
     cases("no-performance-data", first_exchanges(POST_DATA, carries_no_data)),
 )
-def test_no_performance_data_means_nothing_is_written(sm, files, req, _reply):
+def test_no_performance_data_means_nothing_is_written(
+    sm: ModuleType, files: SimpleNamespace, req: bytes, _reply: bytes
+) -> None:
     process(sm, req, files, PASSIVE_MODE)
 
     assert not files.out.getvalue()
@@ -476,7 +542,9 @@ def test_no_performance_data_means_nothing_is_written(sm, files, req, _reply):
     cases("post-data", first_exchanges(POST_DATA))
     + cases("encryption-key", first_exchanges(ENCRYPTION_KEY)),
 )
-def test_data_and_keys_are_acknowledged(sm, files, req, ack):
+def test_data_and_keys_are_acknowledged(
+    sm: ModuleType, files: SimpleNamespace, req: bytes, ack: bytes
+) -> None:
     process(sm, req, files)
 
     assert bytes(files.line.written) == MAGIC + ack
@@ -488,8 +556,12 @@ def test_data_and_keys_are_acknowledged(sm, files, req, ack):
     cases("time-request", first_exchanges(GET_GMT)),
 )
 def test_time_request_is_answered_like_the_real_master_did(
-    sm, files, monkeypatch, req, reply
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    req: bytes,
+    reply: bytes,
+) -> None:
     (stamp, offset) = struct.unpack("<Ll", reply[HEADER.size :][:8])
     set_zone(monkeypatch, posix_zone(offset))
     monkeypatch.setattr(sm, "time", fake_time(stamp))
@@ -523,8 +595,12 @@ def test_time_request_is_answered_like_the_real_master_did(
     ],
 )
 def test_time_reply_has_the_offset_of_the_zone(
-    sm, files, monkeypatch, zone, offset
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    zone: str,
+    offset: int,
+) -> None:
     set_zone(monkeypatch, zone)
     monkeypatch.setattr(sm, "time", fake_time(FROZEN_TIME))
 
@@ -544,7 +620,9 @@ def test_time_reply_has_the_offset_of_the_zone(
     ("req", "_reply"),
     cases("master-grant-ack", first_exchanges(GRANT_ACK)),
 )
-def test_master_grant_ack_releases_the_bus(sm, files, req, _reply):
+def test_master_grant_ack_releases_the_bus(
+    sm: ModuleType, files: SimpleNamespace, req: bytes, _reply: bytes
+) -> None:
     process(sm, req, files)
 
     assert sm.master_event.is_set()
@@ -552,7 +630,9 @@ def test_master_grant_ack_releases_the_bus(sm, files, req, _reply):
     assert not files.line.written
 
 
-def test_master_grant_ack_with_data_releases_the_bus(sm, files):
+def test_master_grant_ack_with_data_releases_the_bus(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
     process(sm, frame(GRANT_ACK, b"\x01\x02"), files)
 
     assert sm.master_event.is_set()
@@ -565,7 +645,9 @@ def test_master_grant_ack_with_data_releases_the_bus(sm, files):
     + cases("encryption-key", first_exchanges(ENCRYPTION_KEY))
     + cases("master-grant-ack", first_exchanges(GRANT_ACK)),
 )
-def test_passive_mode_never_replies(sm, files, req, _reply):
+def test_passive_mode_never_replies(
+    sm: ModuleType, files: SimpleNamespace, req: bytes, _reply: bytes
+) -> None:
     process(sm, req, files, PASSIVE_MODE)
 
     assert not files.line.written
@@ -579,7 +661,9 @@ def test_passive_mode_never_replies(sm, files, req, _reply):
     + cases("master-grant", first_exchanges(GRANT))
     + cases("acknowledgment", first_exchanges(ACK)),
 )
-def test_other_functions_are_not_answered(sm, files, req, _reply):
+def test_other_functions_are_not_answered(
+    sm: ModuleType, files: SimpleNamespace, req: bytes, _reply: bytes
+) -> None:
     process(sm, req, files)
 
     assert not files.line.written
@@ -589,7 +673,12 @@ def test_other_functions_are_not_answered(sm, files, req, _reply):
 # --- read_data ----------------------------------------------------------------
 
 
-def run_line(sm, caplog, data, mode):
+def run_line(
+    sm: ModuleType,
+    caplog: pytest.LogCaptureFixture,
+    data: bytes,
+    mode: se.env.RunMode,
+) -> tuple[SimpleNamespace, int]:
     """Read data from a line, and count the ignored messages it logs."""
     files = make_files()
     files.line = FakeLine(data)
@@ -603,8 +692,12 @@ def run_line(sm, caplog, data, mode):
     "mode", [PASSIVE_MODE, LISTEN_MODE], ids=["passive", "not-passive"]
 )
 def test_first_partial_message_is_skipped_in_passive_mode(
-    sm, caplog, golden, sample, mode
-):
+    sm: ModuleType,
+    caplog: pytest.LogCaptureFixture,
+    golden: Callable[..., Any],
+    sample: str,
+    mode: se.env.RunMode,
+) -> None:
     rec = golden("rec", sample).read_bytes()
     partial = recorded_messages(sample)[1][5:]
 
@@ -623,8 +716,12 @@ def test_first_partial_message_is_skipped_in_passive_mode(
 
 
 def test_every_frame_that_is_not_whole_is_rejected_with_a_reason(
-    sm, files, caplog, golden, sample
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    golden: Callable[..., Any],
+    sample: str,
+) -> None:
     rec = golden("rec", sample).read_bytes()
     files.line = FakeLine(rec)
     with caplog.at_level(logging.ERROR, logger="se.msg"):
@@ -657,7 +754,14 @@ def test_every_frame_that_is_not_whole_is_rejected_with_a_reason(
         pytest.param(b"x" + MAGIC + b"y", True, id="data"),
     ],
 )
-def test_end_of_file_ends_the_reading(sm, files, caplog, stream, logged):
+def test_end_of_file_ends_the_reading(
+    sm: ModuleType,
+    files: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    stream: bytes,
+    *,
+    logged: bool,
+) -> None:
     files.line = FakeLine(stream)
 
     with caplog.at_level(logging.INFO):
@@ -668,8 +772,11 @@ def test_end_of_file_ends_the_reading(sm, files, caplog, stream, logged):
 
 
 def test_messages_of_zeros_or_nothing_are_ignored(
-    sm, files, monkeypatch, sample
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    sample: str,
+) -> None:
     seen = []
     monkeypatch.setattr(sm, "process_msg", lambda msg, *_rest: seen.append(msg))
     good, _ = recorded_exchange(sample, POST_DATA, carries_data)
@@ -683,8 +790,12 @@ def test_messages_of_zeros_or_nothing_are_ignored(
 
 
 def test_message_that_fails_to_parse_is_logged_and_skipped(
-    sm, files, caplog, golden, sample
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    golden: Callable[..., Any],
+    sample: str,
+) -> None:
     broken = frame(POST_DATA, b"\x00\x01")
     good, _ = recorded_exchange(sample, POST_DATA, carries_data)
     files.line = FakeLine(b"x" + MAGIC + broken + MAGIC + good)
@@ -699,8 +810,8 @@ def test_message_that_fails_to_parse_is_logged_and_skipped(
 
 
 def test_message_that_fails_to_parse_stops_the_reading_with_x(
-    sm, files, sample
-):
+    sm: ModuleType, files: SimpleNamespace, sample: str
+) -> None:
     good, _ = recorded_exchange(sample, POST_DATA, carries_data)
     files.line = FakeLine(
         b"x" + MAGIC + frame(POST_DATA, b"\x00\x01") + MAGIC + good
@@ -721,8 +832,12 @@ def test_message_that_fails_to_parse_stops_the_reading_with_x(
     cases("master-grant", first_exchanges(GRANT)),
 )
 def test_master_grant_sends_the_grant_of_the_real_master(
-    sm, files, monkeypatch, grant, _reply
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    grant: bytes,
+    _reply: bytes,
+) -> None:
     fake_bus(sm, monkeypatch)  # or the real 10 second timeout is waited for
     seq, _, dest, _ = fields(grant)
     slave_arg = f"{dest:08x}"
@@ -736,17 +851,18 @@ def test_master_grant_sends_the_grant_of_the_real_master(
 
 
 def test_master_grant_hands_over_the_bus_until_the_slave_releases_it(
-    sm, files, monkeypatch
-):
+    sm: ModuleType, files: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     bus = fake_bus(sm, monkeypatch)
-    lock_held = {"write": [], "wait": []}
+    lock_held: dict[str, Any] = {"write": [], "wait": []}
     write = files.line.write
 
-    def probe_write(data):
+    def probe_write(data: bytes) -> int:
         lock_held["write"].append(sm.thread_lock.locked())
-        return write(data)
+        written: int = write(data)
+        return written
 
-    def slave_releases_the_bus():
+    def slave_releases_the_bus() -> None:
         lock_held["wait"].append(sm.thread_lock.locked())
         bus.event.set()
 
@@ -770,11 +886,14 @@ def test_master_grant_hands_over_the_bus_until_the_slave_releases_it(
 
 
 def test_master_grant_releases_the_bus_when_the_slave_is_silent(
-    sm, files, monkeypatch, caplog
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     bus = fake_bus(sm, monkeypatch)
 
-    def timeout():
+    def timeout() -> None:
         bus.timers[0].function()
 
     bus.event.on_wait = timeout
@@ -791,14 +910,21 @@ def test_master_grant_releases_the_bus_when_the_slave_is_silent(
 # --- master_commands ----------------------------------------------------------
 
 
-def test_master_commands_grant_all_slaves_over_and_over(sm, files, monkeypatch):
+def test_master_commands_grant_all_slaves_over_and_over(
+    sm: ModuleType, files: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     granted = []
-    sleeps = []
+    sleeps: list[Any] = []
 
-    def grant(state, line, rec, slave):
+    def grant(
+        state: dict[str, list[bool | float]],
+        line: FakeLine,
+        rec: io.BytesIO,
+        slave: str,
+    ) -> None:
         granted.append((state, line, rec, slave))
 
-    def sleep(seconds):
+    def sleep(seconds: int) -> None:
         sleeps.append(seconds)
         if len(sleeps) == 2:
             raise StopLoopError
@@ -824,7 +950,7 @@ def test_master_commands_grant_all_slaves_over_and_over(sm, files, monkeypatch):
 COMMANDS = [["1f", "h1234", "l01020304", "b07"], ["20"]]
 
 
-def _recordings_with(function):
+def _recordings_with(function: int) -> set[str]:
     return {recording for recording, _, _ in first_exchanges(function)}
 
 
@@ -840,13 +966,19 @@ COMMAND_RECORDINGS = [
 
 
 @pytest.fixture(params=COMMAND_RECORDINGS)
-def command_recording(request):
-    return request.param
+def command_recording(request: pytest.FixtureRequest) -> str:
+    param: str = request.param
+    return param
 
 
 @pytest.fixture
-def command_run(sm, files, monkeypatch, command_recording):
-    sleeps = []
+def command_run(
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    command_recording: str,
+) -> SimpleNamespace:
+    sleeps: list[Any] = []
     monkeypatch.setattr(sm, "time", fake_time(sleep=sleeps.append))
     (_, ack) = recorded_exchange(command_recording, POST_DATA)
     (_, time_reply) = recorded_exchange(command_recording, GET_GMT)
@@ -854,7 +986,7 @@ def command_run(sm, files, monkeypatch, command_recording):
     return SimpleNamespace(sleeps=sleeps, time_reply=time_reply)
 
 
-def sent_commands():
+def sent_commands() -> list[bytes]:
     first = struct.pack("<hlb", 0x1234, 0x01020304, 7)
     return [
         MAGIC + frame(function, data, seq=seq, source=MASTER_ADDR, dest=SLAVE)
@@ -862,7 +994,9 @@ def sent_commands():
     ]
 
 
-def test_commands_are_sent_and_their_responses_written(sm, files, command_run):
+def test_commands_are_sent_and_their_responses_written(
+    sm: ModuleType, files: SimpleNamespace, command_run: SimpleNamespace
+) -> None:
     args = make_args(commands=COMMANDS, slaves=[SLAVE_ARG])
 
     sm.do_commands(
@@ -892,7 +1026,9 @@ def test_commands_are_sent_and_their_responses_written(sm, files, command_run):
 
 
 @pytest.mark.usefixtures("command_run")
-def test_unsigned_parameters_of_a_command_are_sent_unsigned(sm, files):
+def test_unsigned_parameters_of_a_command_are_sent_unsigned(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
     args = make_args(commands=[["1f", "HFFFF", "LFFFFFFFF"]], slaves=["7f"])
 
     sm.do_commands(
@@ -913,11 +1049,19 @@ def test_unsigned_parameters_of_a_command_are_sent_unsigned(sm, files):
 
 
 def test_master_gives_the_bus_to_the_slave_after_each_command(
-    sm, files, command_run, monkeypatch
-):
+    sm: ModuleType,
+    files: SimpleNamespace,
+    command_run: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sent_when_granted = []
 
-    def grant(_state, line, _rec, slave):
+    def grant(
+        _state: dict[str, list[float | str]],
+        line: FakeLine,
+        _rec: io.BytesIO,
+        slave: str,
+    ) -> None:
         sent_when_granted.append((len(line.written), slave))
 
     monkeypatch.setattr(sm, "master_grant", grant)
@@ -941,17 +1085,22 @@ def test_master_gives_the_bus_to_the_slave_after_each_command(
 # --- start_master -------------------------------------------------------------
 
 
-def test_start_master_starts_a_daemon_thread(sm, files, monkeypatch, caplog):
+def test_start_master_starts_a_daemon_thread(
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     created = []
 
     class FakeThread:
-        def __init__(self, **kwargs):
+        def __init__(self, **kwargs: Any) -> None:
             self.kwargs = kwargs
             self.daemon = False
             self.started = False
             created.append(self)
 
-        def start(self):
+        def start(self) -> None:
             self.started = True
 
     monkeypatch.setattr(threading, "Thread", FakeThread)
@@ -975,11 +1124,14 @@ def test_start_master_starts_a_daemon_thread(sm, files, monkeypatch, caplog):
 
 
 def test_block_dumps_the_state_on_a_keyboard_interrupt(
-    sm, files, monkeypatch, caplog
-):
-    sleeps = []
+    sm: ModuleType,
+    files: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sleeps: list[Any] = []
 
-    def interrupt(seconds):
+    def interrupt(seconds: int) -> None:
         sleeps.append(seconds)
         raise KeyboardInterrupt
 
@@ -994,10 +1146,12 @@ def test_block_dumps_the_state_on_a_keyboard_interrupt(
     assert "readThread: True" in caplog.text
 
 
-def test_block_keeps_waiting_until_it_is_interrupted(sm, files, monkeypatch):
-    sleeps = []
+def test_block_keeps_waiting_until_it_is_interrupted(
+    sm: ModuleType, files: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeps: list[Any] = []
 
-    def sleep(seconds):
+    def sleep(seconds: int) -> None:
         sleeps.append(seconds)
         if len(sleeps) == 3:
             raise KeyboardInterrupt
@@ -1022,7 +1176,9 @@ def test_block_keeps_waiting_until_it_is_interrupted(sm, files, monkeypatch):
         pytest.param("65535\n", 1, id="wraps-around"),
     ],
 )
-def test_next_sequence_number(sm, stored, expected):
+def test_next_sequence_number(
+    sm: ModuleType, stored: str | None, expected: int
+) -> None:
     if stored is not None:
         Path(sm.SEQ_FILE_NAME).write_text(stored)
 
@@ -1030,11 +1186,13 @@ def test_next_sequence_number(sm, stored, expected):
     assert Path(sm.SEQ_FILE_NAME).read_text() == f"{expected}\n"
 
 
-def test_sequence_numbers_keep_counting(sm):
+def test_sequence_numbers_keep_counting(sm: ModuleType) -> None:
     assert [sm.next_seq() for _ in range(3)] == [1, 2, 3]
 
 
-def test_next_sequence_number_fails_when_it_can_not_be_saved(sm):
+def test_next_sequence_number_fails_when_it_can_not_be_saved(
+    sm: ModuleType,
+) -> None:
     Path(sm.SEQ_FILE_NAME).mkdir()
 
     with pytest.raises(OSError, match=r"seseq\.dat"):
@@ -1043,7 +1201,9 @@ def test_next_sequence_number_fails_when_it_can_not_be_saved(sm):
 
 @pytest.mark.xfail(strict=True, reason="Issue #14")
 @pytest.mark.parametrize("stored", ["garbage\n", ""])
-def test_next_sequence_number_restarts_after_a_damaged_file(sm, stored):
+def test_next_sequence_number_restarts_after_a_damaged_file(
+    sm: ModuleType, stored: str
+) -> None:
     Path(sm.SEQ_FILE_NAME).write_text(stored)
 
     assert sm.next_seq() == 1
@@ -1055,8 +1215,12 @@ def test_next_sequence_number_restarts_after_a_damaged_file(sm, stored):
 
 @pytest.mark.parametrize("source", [["-"], ["stdin"], []])
 def test_stdin_is_read_when_there_is_no_file(
-    run_semonitor, golden, monkeypatch, source, sample
-):
+    run_semonitor: Callable[..., Any],
+    golden: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    source: list[str],
+    sample: str,
+) -> None:
     rec = golden("rec", sample).read_bytes()
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(NamedBytesIO(rec)))
 
@@ -1067,8 +1231,8 @@ def test_stdin_is_read_when_there_is_no_file(
 
 
 def test_file_is_read_and_the_json_goes_to_a_file(
-    run_semonitor, golden, sample
-):
+    run_semonitor: Callable[..., Any], golden: Callable[..., Any], sample: str
+) -> None:
     result = run_semonitor("-x", "-o", "out.json", golden("rec", sample))
 
     assert result.returncode == 0
@@ -1077,8 +1241,11 @@ def test_file_is_read_and_the_json_goes_to_a_file(
 
 
 def test_serial_device_is_only_listened_to_in_passive_mode(
-    run_semonitor, golden, monkeypatch, sample
-):
+    run_semonitor: Callable[..., Any],
+    golden: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sample: str,
+) -> None:
     line = FakeSerialLine(golden("rec", sample).read_bytes(), DEVICE)
     opened = install_serial(monkeypatch, line)
 
@@ -1098,8 +1265,11 @@ def test_serial_device_is_only_listened_to_in_passive_mode(
 
 
 def test_serial_device_output_is_appended_with_option_a(
-    run_semonitor, golden, monkeypatch, sample
-):
+    run_semonitor: Callable[..., Any],
+    golden: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sample: str,
+) -> None:
     rec = golden("rec", sample).read_bytes()
     install_serial(monkeypatch, FakeSerialLine(rec, DEVICE))
     args = ("-t", "4", "-r", "in.rec", "-o", "out.json", DEVICE)
@@ -1120,8 +1290,11 @@ def test_serial_device_output_is_appended_with_option_a(
 
 @pytest.mark.xfail(strict=True, reason="Issue #12")
 def test_rs232_device_is_read_by_a_thread_while_the_program_waits(
-    run_semonitor, golden, monkeypatch, sample
-):
+    run_semonitor: Callable[..., Any],
+    golden: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sample: str,
+) -> None:
     line = FakeSerialLine(golden("rec", sample).read_bytes(), DEVICE)
     install_serial(monkeypatch, line)
     threads = patch_threads(monkeypatch)
@@ -1143,12 +1316,14 @@ def test_rs232_device_is_read_by_a_thread_while_the_program_waits(
 
 
 def test_command_mode_sends_the_commands_and_writes_the_responses(
-    run_semonitor, monkeypatch, sample
-):
+    run_semonitor: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sample: str,
+) -> None:
     (_, ack) = recorded_exchange(sample, POST_DATA)
     line = FakeSerialLine(ack + MAGIC, DEVICE)
     install_serial(monkeypatch, line)
-    delays = []
+    delays: list[Any] = []
     monkeypatch.setattr(time, "sleep", delays.append)
 
     result = run_semonitor(
@@ -1171,15 +1346,17 @@ def test_command_mode_sends_the_commands_and_writes_the_responses(
 
 
 def test_command_mode_as_master_grants_the_bus_after_each_command(
-    run_semonitor, monkeypatch, sample
-):
+    run_semonitor: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sample: str,
+) -> None:
     (_, ack) = recorded_exchange(sample, POST_DATA)
     line = FakeSerialLine(ack + MAGIC, DEVICE)
     install_serial(monkeypatch, line)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     timers = []
 
-    def make_timer(interval, function):
+    def make_timer(interval: int, function: Callable[..., Any]) -> FakeTimer:
         timers.append(FakeTimer(interval, function))
         return timers[-1]
 
@@ -1201,8 +1378,11 @@ def test_command_mode_as_master_grants_the_bus_after_each_command(
 
 
 def test_master_mode_answers_the_traffic_of_a_real_master(
-    run_semonitor, golden, monkeypatch, sample
-):
+    run_semonitor: Callable[..., Any],
+    golden: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sample: str,
+) -> None:
     (request, _) = recorded_exchange(sample, POST_DATA)
     slave_arg = f"{fields(request)[1]:08x}"
     rec = golden("rec", sample).read_bytes()

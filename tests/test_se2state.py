@@ -3,6 +3,7 @@ import runpy
 import sys
 import time
 from pathlib import Path
+from typing import Any, Literal, Self
 
 import pytest
 
@@ -15,16 +16,16 @@ class InputExhausted(BaseException):
 
 
 class Input:
-    def __init__(self, lines):
+    def __init__(self, lines: list[str]) -> None:
         self.lines = list(lines)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_exc):
+    def __exit__(self, *_exc: object) -> Literal[False]:
         return False
 
-    def readline(self):
+    def readline(self) -> str:
         if not self.lines:
             raise InputExhausted
         return self.lines.pop(0)
@@ -35,29 +36,34 @@ pytestmark = pytest.mark.usefixtures("no_waiting")
 
 
 @pytest.fixture
-def no_waiting(monkeypatch):
+def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
 
 
 @pytest.fixture(autouse=True)
-def conversion_on_the_path(monkeypatch):
+def conversion_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
     # A script finds its common.py next to itself, runpy does not add that.
     monkeypatch.syspath_prepend(str(CONVERSION))
     monkeypatch.delitem(sys.modules, "common", raising=False)
 
 
-def run_se2state(monkeypatch, lines, *args):
+def run_se2state(
+    monkeypatch: pytest.MonkeyPatch, lines: list[str], *args: str
+) -> None:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
     monkeypatch.setattr(sys, "stdin", Input(lines))
     with pytest.raises(InputExhausted):
         runpy.run_path(str(SCRIPT), run_name="__main__")
 
 
-def read_state(path):
-    return json.loads(Path(path).read_text())
+def read_state(path: Path) -> dict[str, dict[str, dict[str, float]]]:
+    state: dict[str, dict[str, dict[str, float]]] = json.loads(
+        Path(path).read_text()
+    )
+    return state
 
 
-def inverter(**attrs):
+def inverter(**attrs: Any) -> dict[str, Any]:
     return {
         "Eac": 5.0,
         "Eday": 10.0,
@@ -69,11 +75,15 @@ def inverter(**attrs):
     }
 
 
-def optimizer(**attrs):
+def optimizer(**attrs: Any) -> dict[str, Any]:
     return {"Imod": 2.0, "Temp": 40.0, "Vmod": 30.0, "Vopt": 31.0, **attrs}
 
 
-def line(inverters=None, optimizers=None, events=None):
+def line(
+    inverters: dict[str, dict[str, float]] | None = None,
+    optimizers: dict[str, Any] | None = None,
+    events: dict[str, dict[str, int]] | None = None,
+) -> str:
     return (
         json.dumps(
             {
@@ -90,8 +100,8 @@ def line(inverters=None, optimizers=None, events=None):
 
 
 def test_initializing_writes_a_zeroed_state_before_any_input(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(monkeypatch, [], "-i", "I1,I2", "-o", "state.json")
 
     state = read_state(workdir / "state.json")
@@ -109,7 +119,9 @@ def test_initializing_writes_a_zeroed_state_before_any_input(
     assert state["optimizers"] == {"stats": {"Temp": 0.0}}
 
 
-def test_initializing_replaces_an_existing_state(workdir, monkeypatch):
+def test_initializing_replaces_an_existing_state(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (workdir / "state.json").write_text(
         json.dumps({"inverters": {"stats": {"Eday": 99.0}}, "optimizers": {}})
     )
@@ -122,8 +134,8 @@ def test_initializing_replaces_an_existing_state(workdir, monkeypatch):
 
 
 def test_without_initializing_an_existing_state_is_continued(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (workdir / "state.json").write_text(
         json.dumps(
             {
@@ -153,15 +165,15 @@ def test_without_initializing_an_existing_state_is_continued(
 
 
 def test_without_initializing_a_missing_state_is_started_empty(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(monkeypatch, [line({"I1": inverter()})], "-o", "state.json")
 
     assert read_state(workdir / "state.json")["inverters"]["I1"] == inverter()
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #23")
-def test_the_output_file_is_required(monkeypatch):
+def test_the_output_file_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), "-i", "I1"])
     monkeypatch.setattr(sys, "stdin", Input([]))
 
@@ -174,7 +186,9 @@ def test_the_output_file_is_required(monkeypatch):
 # --- updating the state ------------------------------------------------------
 
 
-def test_devices_are_added_to_the_state_and_updated(workdir, monkeypatch):
+def test_devices_are_added_to_the_state_and_updated(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [
@@ -193,12 +207,14 @@ def test_devices_are_added_to_the_state_and_updated(workdir, monkeypatch):
     assert "O1" in state["optimizers"]
 
 
-def test_the_state_file_is_written_after_every_line(workdir, monkeypatch):
+def test_the_state_file_is_written_after_every_line(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = workdir / "state.json"
     seen = []
     original = Input.readline
 
-    def readline(self):
+    def readline(self: Input) -> str:
         if path.exists():
             seen.append(read_state(path)["inverters"].get("I1", {}).get("Pac"))
         return original(self)
@@ -220,7 +236,9 @@ def test_the_state_file_is_written_after_every_line(workdir, monkeypatch):
 # --- statistics --------------------------------------------------------------
 
 
-def test_the_statistics_sum_or_average_over_the_inverters(workdir, monkeypatch):
+def test_the_statistics_sum_or_average_over_the_inverters(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [
@@ -249,7 +267,9 @@ def test_the_statistics_sum_or_average_over_the_inverters(workdir, monkeypatch):
     assert stats["Temp"] == pytest.approx(35.0)
 
 
-def test_the_stats_entry_is_not_counted_as_a_device(workdir, monkeypatch):
+def test_the_stats_entry_is_not_counted_as_a_device(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [line({"I1": inverter(Vac=240.0, Pac=100.0)})],
@@ -264,7 +284,9 @@ def test_the_stats_entry_is_not_counted_as_a_device(workdir, monkeypatch):
     assert stats["Pac"] == pytest.approx(100.0)
 
 
-def test_eday_of_the_statistics_only_increases(workdir, monkeypatch):
+def test_eday_of_the_statistics_only_increases(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [
@@ -282,7 +304,9 @@ def test_eday_of_the_statistics_only_increases(workdir, monkeypatch):
     )
 
 
-def test_eday_of_the_statistics_follows_an_increase(workdir, monkeypatch):
+def test_eday_of_the_statistics_follows_an_increase(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [line({"I1": inverter(Eday=10.0)}), line({"I1": inverter(Eday=12.5)})],
@@ -298,8 +322,8 @@ def test_eday_of_the_statistics_follows_an_increase(workdir, monkeypatch):
 
 
 def test_the_power_of_an_optimizer_is_voltage_times_current(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [line(optimizers={"O1": optimizer(Vmod=30.0, Imod=2.5)})],
@@ -312,7 +336,9 @@ def test_the_power_of_an_optimizer_is_voltage_times_current(
     assert read_state(workdir / "state.json")["optimizers"]["O1"]["Pdc"] == 75.0
 
 
-def test_the_optimizer_temperature_is_averaged(workdir, monkeypatch):
+def test_the_optimizer_temperature_is_averaged(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [
@@ -334,8 +360,8 @@ def test_the_optimizer_temperature_is_averaged(workdir, monkeypatch):
 
 
 def test_without_devices_the_averages_are_zero_and_not_an_error(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(monkeypatch, [line()], "-i", "I1", "-o", "state.json")
 
     state = read_state(workdir / "state.json")
@@ -347,8 +373,8 @@ def test_without_devices_the_averages_are_zero_and_not_an_error(
 
 
 def test_an_event_zeroes_the_current_values_of_the_devices(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch,
         [
@@ -370,7 +396,9 @@ def test_an_event_zeroes_the_current_values_of_the_devices(
     assert state["optimizers"]["O1"]["Temp"] == 40.0
 
 
-def test_without_an_event_the_values_are_kept(workdir, monkeypatch):
+def test_without_an_event_the_values_are_kept(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run_se2state(
         monkeypatch, [line({"I1": inverter()})], "-i", "I1", "-o", "state.json"
     )
@@ -381,7 +409,7 @@ def test_without_an_event_the_values_are_kept(workdir, monkeypatch):
 # --- input -------------------------------------------------------------------
 
 
-def test_invalid_json_is_an_error(monkeypatch):
+def test_invalid_json_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         sys, "argv", [str(SCRIPT), "-i", "I1", "-o", "state.json"]
     )
@@ -391,8 +419,10 @@ def test_invalid_json_is_an_error(monkeypatch):
         runpy.run_path(str(SCRIPT), run_name="__main__")
 
 
-def test_waits_for_data_instead_of_spinning(monkeypatch):
-    sleeps = []
+def test_waits_for_data_instead_of_spinning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[Any] = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
 
     run_se2state(

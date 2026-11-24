@@ -4,26 +4,31 @@ import sys
 import time as real_time
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 SCRIPT = Path(__file__).resolve().parent.parent / "utilities" / "se2file.py"
 CLOCK_START = dt.datetime(2016, 1, 1, 12, 30, 0, tzinfo=dt.UTC)
 
 
 class Clock:
-    def __init__(self):
+    def __init__(self) -> None:
         self.now = CLOCK_START
-        self.sleeps = []
+        self.sleeps: list[Any] = []
 
-    def advance(self, **kwargs):
+    def advance(self, **kwargs: Any) -> None:
         self.now += dt.timedelta(**kwargs)
 
-    def sleep(self, seconds):
+    def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
         self.advance(seconds=seconds)
 
-    def time(self):
+    def time(self) -> float:
         return (
             self.now - dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
         ).total_seconds()
@@ -34,12 +39,14 @@ class InputExhausted(BaseException):
 
 
 class Input:
-    def __init__(self, clock, *items, then_stop=False):
+    def __init__(
+        self, clock: Clock, *items: dt.timedelta | str, then_stop: bool = False
+    ) -> None:
         self.clock = clock
         self.items = list(items)
         self.then_stop = then_stop
 
-    def readline(self):
+    def readline(self) -> str:
         if not self.items:
             if self.then_stop:
                 raise InputExhausted
@@ -52,18 +59,18 @@ class Input:
 
 
 @pytest.fixture
-def clock(monkeypatch):
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
 
     class FakeDatetime(dt.datetime):
         @classmethod
-        def now(cls, *_args, **_kwargs):
+        def now(cls, *_args: Any, **_kwargs: Any) -> dt.datetime:  # type: ignore[override]  # the clock ignores the time zone
             return clock.now
 
-    fake_datetime = types.ModuleType("datetime")
+    fake_datetime: Any = types.ModuleType("datetime")
     fake_datetime.datetime = FakeDatetime
     fake_datetime.timedelta = dt.timedelta
-    fake_time = types.ModuleType("time")
+    fake_time: Any = types.ModuleType("time")
     fake_time.__dict__.update(
         {k: v for k, v in vars(real_time).items() if not k.startswith("__")}
     )
@@ -75,9 +82,15 @@ def clock(monkeypatch):
 
 
 @pytest.fixture
-def se2file(clock, monkeypatch):
+def se2file(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Any]:
 
-    def run(*args, stdin=(), then_stop=False):
+    def run(
+        *args: Path | str,
+        stdin: list[Any] | tuple[()] = (),
+        then_stop: bool = False,
+    ) -> int:
         monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
         monkeypatch.setattr(
             sys, "stdin", Input(clock, *stdin, then_stop=then_stop)
@@ -92,11 +105,13 @@ def se2file(clock, monkeypatch):
 
 
 @pytest.fixture
-def getargs(request, monkeypatch):
+def getargs(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Any]:
     request.getfixturevalue("clock")
     namespace = runpy.run_path(str(SCRIPT), run_name="se2file")
 
-    def parse(*args):
+    def parse(*args: str) -> Any:
         monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
         return namespace["getargs"]()
 
@@ -106,7 +121,9 @@ def getargs(request, monkeypatch):
 # --- command line ------------------------------------------------------------
 
 
-def test_the_base_directory_is_required(getargs, capsys):
+def test_the_base_directory_is_required(
+    getargs: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as exit_:
         getargs()
 
@@ -114,7 +131,7 @@ def test_the_base_directory_is_required(getargs, capsys):
     assert "-b" in capsys.readouterr().err
 
 
-def test_defaults(getargs):
+def test_defaults(getargs: Callable[..., Any]) -> None:
     args = getargs("-b", "out")
 
     assert args.basedir == "out"
@@ -127,7 +144,7 @@ def test_defaults(getargs):
     assert args.infile == "stdin"
 
 
-def test_every_option_is_parsed(getargs):
+def test_every_option_is_parsed(getargs: Callable[..., Any]) -> None:
     args = getargs(
         "-v", "-b", "out", "-p", "pre_", "-d", "-t", "30", "-w", "-m", "in.json"
     )
@@ -141,20 +158,24 @@ def test_every_option_is_parsed(getargs):
     assert args.infile == "in.json"
 
 
-def test_waiting_forever_on_a_file_is_refused_with_a_warning(getargs, capsys):
+def test_waiting_forever_on_a_file_is_refused_with_a_warning(
+    getargs: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     args = getargs("-b", "out", "-w", "in.json")
 
     assert "Warning" in capsys.readouterr().err
     assert args.infile == "in.json"
 
 
-def test_waiting_forever_on_stdin_gives_no_warning(getargs, capsys):
+def test_waiting_forever_on_stdin_gives_no_warning(
+    getargs: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
     getargs("-b", "out", "-w")
 
     assert capsys.readouterr().err == ""
 
 
-def test_unknown_options_are_refused(getargs):
+def test_unknown_options_are_refused(getargs: Callable[..., Any]) -> None:
     with pytest.raises(SystemExit) as exit_:
         getargs("-b", "out", "--no-such-option")
 
@@ -165,7 +186,9 @@ def test_unknown_options_are_refused(getargs):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_each_line_of_a_file_is_appended_to_the_hourly_file(workdir, se2file):
+def test_each_line_of_a_file_is_appended_to_the_hourly_file(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "in.json").write_text('{"a": 1}\n{"b": 2}\n')
     (workdir / "out").mkdir()
 
@@ -177,7 +200,9 @@ def test_each_line_of_a_file_is_appended_to_the_hourly_file(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_lines_are_stripped_and_blank_lines_are_not_stored(workdir, se2file):
+def test_lines_are_stripped_and_blank_lines_are_not_stored(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "in.json").write_text('  {"a": 1}  \r\n\n   \n{"b": 2}\n')
     (workdir / "out").mkdir()
 
@@ -189,7 +214,9 @@ def test_lines_are_stripped_and_blank_lines_are_not_stored(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_stdin_is_the_default_input(workdir, se2file):
+def test_stdin_is_the_default_input(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-b", "out", stdin=['{"a": 1}\n'])
@@ -200,7 +227,9 @@ def test_stdin_is_the_default_input(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_existing_files_are_extended_and_not_overwritten(workdir, se2file):
+def test_existing_files_are_extended_and_not_overwritten(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
     existing = workdir / "out" / "solardata_2016-01-01-12.json"
     existing.write_text('{"old": 0}\n')
@@ -211,7 +240,9 @@ def test_existing_files_are_extended_and_not_overwritten(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_the_prefix_is_used_in_the_file_name(workdir, se2file):
+def test_the_prefix_is_used_in_the_file_name(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-b", "out", "-p", "site-", stdin=['{"a": 1}\n'])
@@ -221,8 +252,8 @@ def test_the_prefix_is_used_in_the_file_name(workdir, se2file):
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_daily_files_have_the_day_but_not_the_hour_in_their_name(
-    workdir, se2file
-):
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-b", "out", "-d", stdin=['{"a": 1}\n'])
@@ -233,7 +264,9 @@ def test_daily_files_have_the_day_but_not_the_hour_in_their_name(
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_a_new_hour_starts_a_new_file(workdir, se2file):
+def test_a_new_hour_starts_a_new_file(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file(
@@ -253,7 +286,9 @@ def test_a_new_hour_starts_a_new_file(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_a_new_hour_does_not_start_a_new_daily_file(workdir, se2file):
+def test_a_new_hour_does_not_start_a_new_daily_file(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file(
@@ -268,7 +303,9 @@ def test_a_new_hour_does_not_start_a_new_daily_file(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_a_new_day_starts_a_new_daily_file(workdir, se2file):
+def test_a_new_day_starts_a_new_daily_file(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file(
@@ -285,7 +322,9 @@ def test_a_new_day_starts_a_new_daily_file(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_a_directory_per_day_is_made_on_request(workdir, se2file):
+def test_a_directory_per_day_is_made_on_request(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file(
@@ -304,7 +343,9 @@ def test_a_directory_per_day_is_made_on_request(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_a_directory_per_day_that_exists_is_used(workdir, se2file):
+def test_a_directory_per_day_that_exists_is_used(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out" / "2016-01-01").mkdir(parents=True)
 
     se2file("-b", "out", "-m", "-d", stdin=['{"a": 1}\n'])
@@ -315,12 +356,14 @@ def test_a_directory_per_day_that_exists_is_used(workdir, se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_the_output_files_are_not_left_open(workdir, se2file, monkeypatch):
+def test_the_output_files_are_not_left_open(
+    workdir: Path, se2file: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     (workdir / "out").mkdir()
     opened = []
     real_open = open
 
-    def tracking_open(*args, **kwargs):
+    def tracking_open(*args: Any, **kwargs: Any) -> Any:
         handle = real_open(*args, **kwargs)
         opened.append(handle)
         return handle
@@ -338,8 +381,8 @@ def test_the_output_files_are_not_left_open(workdir, se2file, monkeypatch):
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_a_file_is_processed_once_and_then_the_script_ends(
-    workdir, se2file, clock
-):
+    workdir: Path, se2file: Callable[..., Any], clock: Clock
+) -> None:
     (workdir / "in.json").write_text('{"a": 1}\n')
     (workdir / "out").mkdir()
 
@@ -351,8 +394,8 @@ def test_a_file_is_processed_once_and_then_the_script_ends(
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
 def test_waiting_forever_on_stdin_goes_on_after_many_blank_lines(
-    workdir, se2file
-):
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     with pytest.raises(InputExhausted):
@@ -370,8 +413,8 @@ def test_waiting_forever_on_stdin_goes_on_after_many_blank_lines(
 
 
 def test_stdin_without_waiting_forever_ends_after_a_few_blank_lines(
-    workdir, se2file
-):
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-b", "out", stdin=[""] * 50 + ['{"late": 1}\n'])
@@ -380,7 +423,9 @@ def test_stdin_without_waiting_forever_ends_after_a_few_blank_lines(
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_a_blank_line_count_is_reset_by_data(workdir, se2file):
+def test_a_blank_line_count_is_reset_by_data(
+    workdir: Path, se2file: Callable[..., Any]
+) -> None:
     (workdir / "out").mkdir()
     items = ([""] * 8 + ['{"a": 1}\n']) * 3
 
@@ -391,7 +436,9 @@ def test_a_blank_line_count_is_reset_by_data(workdir, se2file):
     ) == 3
 
 
-def test_the_script_waits_between_blank_reads(se2file, workdir, clock):
+def test_the_script_waits_between_blank_reads(
+    se2file: Callable[..., Any], workdir: Path, clock: Clock
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-b", "out", stdin=[""] * 3)
@@ -404,8 +451,10 @@ def test_the_script_waits_between_blank_reads(se2file, workdir, clock):
 
 
 def test_a_file_that_cannot_be_opened_is_reported_and_ends_with_one(
-    se2file, workdir, capsys
-):
+    se2file: Callable[..., Any],
+    workdir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     (workdir / "out").mkdir()
 
     assert se2file("-b", "out", "missing.json") == 1
@@ -413,7 +462,9 @@ def test_a_file_that_cannot_be_opened_is_reported_and_ends_with_one(
     assert "missing.json" in capsys.readouterr().err
 
 
-def test_a_missing_base_directory_is_an_error_not_silently_ignored(se2file):
+def test_a_missing_base_directory_is_an_error_not_silently_ignored(
+    se2file: Callable[..., Any],
+) -> None:
     with pytest.raises(OSError, match="does-not-exist"):
         se2file("-b", "does-not-exist", stdin=['{"a": 1}\n'])
 
@@ -422,7 +473,11 @@ def test_a_missing_base_directory_is_an_error_not_silently_ignored(se2file):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_debug_shows_the_data_that_is_received(workdir, se2file, capsys):
+def test_debug_shows_the_data_that_is_received(
+    workdir: Path,
+    se2file: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-v", "-b", "out", stdin=['{"a": 1}\n'])
@@ -431,7 +486,11 @@ def test_debug_shows_the_data_that_is_received(workdir, se2file, capsys):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_without_debug_nothing_is_printed(workdir, se2file, capsys):
+def test_without_debug_nothing_is_printed(
+    workdir: Path,
+    se2file: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-b", "out", stdin=['{"a": 1}\n'])
@@ -440,7 +499,11 @@ def test_without_debug_nothing_is_printed(workdir, se2file, capsys):
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #16")
-def test_debug_shows_a_new_file_name(workdir, se2file, capsys):
+def test_debug_shows_a_new_file_name(
+    workdir: Path,
+    se2file: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     (workdir / "out").mkdir()
 
     se2file("-v", "-b", "out", stdin=['{"a": 1}\n'])
@@ -450,8 +513,10 @@ def test_debug_shows_a_new_file_name(workdir, se2file, capsys):
 
 @pytest.mark.xfail(strict=True, reason="Issue #32")
 def test_debug_reports_the_loop_count_with_a_readable_time(
-    workdir, se2file, capsys
-):
+    workdir: Path,
+    se2file: Callable[..., Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     (workdir / "out").mkdir()
 
     with pytest.raises(InputExhausted):

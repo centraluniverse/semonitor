@@ -2,6 +2,7 @@ import io
 import runpy
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,7 +15,9 @@ class Stdout(io.TextIOWrapper):
     pass
 
 
-def run_debug2hex(monkeypatch, *args):
+def run_debug2hex(
+    monkeypatch: pytest.MonkeyPatch, *args: Path
+) -> tuple[int, bytes]:
     stdout = Stdout(io.BytesIO(), encoding="latin-1", write_through=True)
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *map(str, args)])
     monkeypatch.setattr(sys, "stdout", stdout)
@@ -24,10 +27,10 @@ def run_debug2hex(monkeypatch, *args):
     except SystemExit as exit_:
         code = exit_.code if isinstance(exit_.code, int) else 1
     stdout.flush()
-    return code, stdout.buffer.getvalue()
+    return code, stdout.buffer.getvalue()  # type: ignore[attr-defined]  # the buffer is a BytesIO
 
 
-def write_log(workdir, text, name="debug.log"):
+def write_log(workdir: Path, text: str, name: str = "debug.log") -> Path:
     path = workdir / name
     path.write_text(text)
     return path
@@ -37,8 +40,8 @@ def write_log(workdir, text, name="debug.log"):
 
 
 def test_the_data_lines_are_written_as_binary_to_the_data_file(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = write_log(workdir, "data:       12 34 56 79\ndata:       00 ff\n")
 
     code, stdout = run_debug2hex(monkeypatch, log, workdir / "out.bin")
@@ -48,7 +51,9 @@ def test_the_data_lines_are_written_as_binary_to_the_data_file(
     assert (workdir / "out.bin").read_bytes() == b"\x12\x34\x56\x79\x00\xff"
 
 
-def test_lines_that_are_not_data_are_ignored(workdir, monkeypatch):
+def test_lines_that_are_not_data_are_ignored(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = write_log(
         workdir,
         "DEBUG starting\n"
@@ -74,8 +79,8 @@ def test_lines_that_are_not_data_are_ignored(workdir, monkeypatch):
     ],
 )
 def test_spacing_and_the_case_of_the_hex_digits_do_not_matter(
-    workdir, monkeypatch, line
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
     log = write_log(workdir, line + "\n")
 
     run_debug2hex(monkeypatch, log, workdir / "out.bin")
@@ -83,7 +88,9 @@ def test_spacing_and_the_case_of_the_hex_digits_do_not_matter(
     assert (workdir / "out.bin").read_bytes() == b"\x0a\x0b\x0c"
 
 
-def test_a_log_without_data_gives_an_empty_file(workdir, monkeypatch):
+def test_a_log_without_data_gives_an_empty_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = write_log(workdir, "nothing to see here\n")
 
     code, _ = run_debug2hex(monkeypatch, log, workdir / "out.bin")
@@ -92,7 +99,9 @@ def test_a_log_without_data_gives_an_empty_file(workdir, monkeypatch):
     assert (workdir / "out.bin").read_bytes() == b""
 
 
-def test_an_empty_log_gives_an_empty_file(workdir, monkeypatch):
+def test_an_empty_log_gives_an_empty_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = write_log(workdir, "")
 
     run_debug2hex(monkeypatch, log, workdir / "out.bin")
@@ -100,7 +109,9 @@ def test_an_empty_log_gives_an_empty_file(workdir, monkeypatch):
     assert (workdir / "out.bin").read_bytes() == b""
 
 
-def test_the_data_file_is_replaced_not_extended(workdir, monkeypatch):
+def test_the_data_file_is_replaced_not_extended(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (workdir / "out.bin").write_bytes(b"old data")
     log = write_log(workdir, "data:       01\n")
 
@@ -112,13 +123,13 @@ def test_the_data_file_is_replaced_not_extended(workdir, monkeypatch):
 # No buffered data that is only written at the exit of the interpreter, as a
 # script that is used in a pipeline is read right after it ends.
 def test_the_data_file_is_complete_when_the_script_has_ended(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = write_log(workdir, "data:       01 02 03\n")
     opened = []
     real_open = open
 
-    def tracking_open(*args, **kwargs):
+    def tracking_open(*args: Any, **kwargs: Any) -> Any:
         handle = real_open(*args, **kwargs)
         opened.append(handle)
         return handle
@@ -134,8 +145,8 @@ def test_the_data_file_is_complete_when_the_script_has_ended(
 
 
 def test_without_a_data_file_the_binary_data_goes_to_stdout(
-    workdir, monkeypatch
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = write_log(workdir, "data:       12 34 56 79\ndata:       80 ff\n")
 
     code, stdout = run_debug2hex(monkeypatch, log)
@@ -148,18 +159,22 @@ def test_without_a_data_file_the_binary_data_goes_to_stdout(
 
 
 @pytest.mark.xfail(strict=True, reason="Issue #31")
-def test_a_log_file_has_to_be_given(monkeypatch):
+def test_a_log_file_has_to_be_given(monkeypatch: pytest.MonkeyPatch) -> None:
     code, _ = run_debug2hex(monkeypatch)
 
     assert code not in (0, None)
 
 
-def test_a_log_file_that_does_not_exist_is_an_error(workdir, monkeypatch):
+def test_a_log_file_that_does_not_exist_is_an_error(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with pytest.raises(FileNotFoundError):
         run_debug2hex(monkeypatch, workdir / "missing.log")
 
 
-def test_data_that_is_not_hex_is_an_error(workdir, monkeypatch):
+def test_data_that_is_not_hex_is_an_error(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = write_log(workdir, "data:       zz yy\n")
 
     with pytest.raises(ValueError, match="Non-hexadecimal"):
@@ -179,8 +194,8 @@ def test_data_that_is_not_hex_is_an_error(workdir, monkeypatch):
     ],
 )
 def test_what_semonitor_logs_for_data_gives_the_data_back(
-    workdir, monkeypatch, data
-):
+    workdir: Path, monkeypatch: pytest.MonkeyPatch, data: bytes
+) -> None:
     log = write_log(workdir, "\n".join(se.logutils.format_data(data)) + "\n")
 
     run_debug2hex(monkeypatch, log, workdir / "out.bin")
