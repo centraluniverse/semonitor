@@ -8,6 +8,7 @@ values back into bytes. Parsed device data is written out as JSON lines.
 import json
 import struct
 import time
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import se.commands
 import se.logutils
@@ -29,6 +30,10 @@ from se.dataparams import (
     OPT_IN_FMT_LEN,
     OPT_ITEMS,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 logger = se.logutils.get_logger(__name__)
 
@@ -64,7 +69,7 @@ NO_ARGUMENTS = frozenset(
 )
 
 
-def parse_data(function, data):
+def parse_data(function: int, data: bytes) -> Any:
     """
     Decode the payload of a protocol message.
 
@@ -80,7 +85,7 @@ def parse_data(function, data):
     """
     name = se.commands.code2function.get(function, "unknown function")
     if function in NO_ARGUMENTS:
-        parsed = data.hex()
+        parsed: str | dict[str, Any] = data.hex()
     elif function in DATA_PARSERS:
         parsed = DATA_PARSERS[function](data)
     else:
@@ -90,7 +95,7 @@ def parse_data(function, data):
     return parsed
 
 
-def parse_energy_stats(data):
+def parse_energy_stats(data: bytes) -> dict[str, Any]:
     """
     Decode energy statistics: today, month, year, total energy, and time.
 
@@ -111,7 +116,7 @@ def parse_energy_stats(data):
     }
 
 
-def parse_param(data):
+def parse_param(data: bytes) -> dict[str, Any]:
     """
     Decode a single 16-bit little-endian parameter.
 
@@ -126,7 +131,7 @@ def parse_param(data):
     return {"param": param}
 
 
-def parse_version(data):
+def parse_version(data: bytes) -> dict[str, Any]:
     """
     Decode a version as a "major.minor" string with 4-digit parts.
 
@@ -142,7 +147,7 @@ def parse_version(data):
     return {"version": version}
 
 
-def format_param(param):
+def format_param(param: int) -> bytes:
     """
     Pack a 16-bit parameter as little-endian bytes.
 
@@ -155,7 +160,7 @@ def format_param(param):
     return struct.pack("<H", param)
 
 
-def parse_offset_length(data):
+def parse_offset_length(data: bytes) -> dict[str, Any]:
     """
     Decode a 32-bit offset and length, and keep the rest as the data.
 
@@ -172,7 +177,7 @@ def parse_offset_length(data):
     return {"offset": offset, "length": length, "data": data[8:]}
 
 
-def parse_long(data):
+def parse_long(data: bytes) -> dict[str, Any]:
     """
     Decode a single 32-bit little-endian parameter.
 
@@ -187,7 +192,7 @@ def parse_long(data):
     return {"param": param}
 
 
-def format_long(param):
+def format_long(param: int) -> bytes:
     """
     Pack a 32-bit parameter as little-endian bytes.
 
@@ -200,7 +205,7 @@ def format_long(param):
     return struct.pack("<L", param)
 
 
-def parse_value_type(data):
+def parse_value_type(data: bytes) -> dict[str, Any]:
     """
     Decode a 32-bit value followed by a 16-bit type.
 
@@ -216,7 +221,7 @@ def parse_value_type(data):
     return {"value": value, "type": data_type}
 
 
-def format_value_type(value, data_type):
+def format_value_type(value: int, data_type: int) -> bytes:
     """
     Pack a value and a data type as little-endian bytes.
 
@@ -230,7 +235,7 @@ def format_value_type(value, data_type):
     return struct.pack("<HL", value, data_type)
 
 
-def parse_param_value(data):
+def parse_param_value(data: bytes) -> dict[str, Any]:
     """
     Decode a 16-bit parameter followed by a 32-bit value.
 
@@ -246,7 +251,7 @@ def parse_param_value(data):
     return {"param": param, "value": value}
 
 
-def format_param_value(param, value):
+def format_param_value(param: int, value: int) -> bytes:
     """
     Pack a 16-bit parameter and a 32-bit value as little-endian bytes.
 
@@ -260,7 +265,7 @@ def format_param_value(param, value):
     return struct.pack("<HL", param, value)
 
 
-def parse_time(data):
+def parse_time(data: bytes) -> dict[str, Any]:
     """
     Decode a Unix time and a signed time zone offset in seconds.
 
@@ -276,7 +281,7 @@ def parse_time(data):
     return {"time": time_value, "tz": tz_offset}
 
 
-def format_time(time_value, tz_offset):
+def format_time(time_value: int, tz_offset: int) -> bytes:
     """
     Pack a Unix time and a signed time zone offset as bytes.
 
@@ -290,7 +295,7 @@ def format_time(time_value, tz_offset):
     return struct.pack("<Ll", time_value, tz_offset)
 
 
-def parse_status(data):
+def parse_status(data: bytes) -> dict[str, Any]:
     """
     Log the status data as a hex dump, and return a status of 0.
 
@@ -308,7 +313,7 @@ def parse_status(data):
     return {"status": 0}
 
 
-def parse_device_data(data):
+def parse_device_data(data: bytes) -> dict[str, Any]:
     """
     Parse the devices in the payload of a performance data message.
 
@@ -321,12 +326,12 @@ def parse_device_data(data):
         attributes of any other devices.
     """
     dev_hdr_len = 8
-    inv_dict = {}
-    opt_dict = {}
-    event_dict = {}
+    inv_dict: dict[str, Any] = {}
+    opt_dict: dict[str, Any] = {}
+    event_dict: dict[str, Any] = {}
     # Add a master dictionary, to store anything parsed by ParseDevice,
     # indexed by the `dev_type`
-    devs_dict = {}
+    devs_dict: dict[str, Any] = {}
 
     data_ptr = 0
     while data_ptr < len(data):
@@ -414,7 +419,7 @@ def parse_device_data(data):
 
 
 # the parser of the data of each function, which are all defined above
-DATA_PARSERS = {
+DATA_PARSERS: dict[int, Callable[[bytes], dict[str, Any]]] = {
     se.commands.PROT_CMD_SERVER_POST_DATA: parse_device_data,
     se.commands.PROT_RESP_POLESTAR_GET_STATUS: parse_status,
     se.commands.PROT_CMD_PARAMS_GET_SINGLE: parse_param,
@@ -431,7 +436,9 @@ DATA_PARSERS = {
 }
 
 
-def parse_event_data(se_id, event_items, dev_data):
+def parse_event_data(
+    se_id: str, event_items: list[str], dev_data: bytes
+) -> dict[str, Any]:
     """
     Decode the data of a wake or sleep event device.
 
@@ -456,7 +463,9 @@ def parse_event_data(se_id, event_items, dev_data):
     return dev_data_dict(se_id, event_items, se_event_data)
 
 
-def parse_inverter_data(se_id, inv_items, dev_data):
+def parse_inverter_data(
+    se_id: str, inv_items: list[str], dev_data: bytes
+) -> dict[str, Any]:
     """
     Decode the data of a single phase inverter.
 
@@ -475,7 +484,9 @@ def parse_inverter_data(se_id, inv_items, dev_data):
     return dev_data_dict(se_id, inv_items, se_inv_data)
 
 
-def parse_inverter_3ph_data(se_id, inv_items, dev_data):
+def parse_inverter_3ph_data(
+    se_id: str, inv_items: list[str], dev_data: bytes
+) -> dict[str, Any]:
     """
     Decode the data of a three phase inverter.
 
@@ -495,7 +506,9 @@ def parse_inverter_3ph_data(se_id, inv_items, dev_data):
     return dev_data_dict(se_id, inv_items, se_inv_data)
 
 
-def parse_optimizer_p_series_v1_data(se_id, opt_items, dev_data):
+def parse_optimizer_p_series_v1_data(
+    se_id: str, opt_items: list[str], dev_data: bytes
+) -> dict[str, Any]:
     """
     Decode the data of a P-series optimizer in the first format.
 
@@ -515,7 +528,9 @@ def parse_optimizer_p_series_v1_data(se_id, opt_items, dev_data):
     return dev_data_dict(se_id, opt_items, se_opt_data)
 
 
-def parse_optimizer_p_series_v2_data(se_id, opt_items, dev_data):
+def parse_optimizer_p_series_v2_data(
+    se_id: str, opt_items: list[str], dev_data: bytes
+) -> dict[str, Any]:
     """
     Decode the data of a P-series optimizer in the second format.
 
@@ -541,7 +556,9 @@ def parse_optimizer_p_series_v2_data(se_id, opt_items, dev_data):
     )
 
 
-def parse_optimizer_s_series_data(se_id, opt_items, dev_data):
+def parse_optimizer_s_series_data(
+    se_id: str, opt_items: list[str], dev_data: bytes
+) -> dict[str, Any]:
     """
     Decode S-series (such as S440) optimizer data.
 
@@ -570,7 +587,9 @@ def parse_optimizer_s_series_data(se_id, opt_items, dev_data):
     )
 
 
-def dev_data_dict(se_id, item_names, item_values):
+def dev_data_dict(
+    se_id: str, item_names: list[str], item_values: list[Any]
+) -> dict[str, Any]:
     """
     Build the dict of a device's data items.
 
@@ -587,7 +606,7 @@ def dev_data_dict(se_id, item_names, item_values):
         A dict with the "Date", "Time" and "ID" of the device, and each of the
         other data items by its name.
     """
-    dev_dict = {}
+    dev_dict: dict[str, Any] = {}
     try:
         dev_dict["Date"] = format_date_stamp(item_values[0])
         dev_dict["Time"] = format_time_stamp(item_values[0])
@@ -601,7 +620,7 @@ def dev_data_dict(se_id, item_names, item_values):
     return dev_dict
 
 
-def write_data(msg_dict, out_file):
+def write_data(msg_dict: dict[str, Any], out_file: BinaryIO | None) -> None:
     """
     Write a message dict to out_file as one line of sorted JSON.
 
@@ -615,12 +634,12 @@ def write_data(msg_dict, out_file):
         out_file.flush()
 
 
-def parse_id(se_id):
+def parse_id(se_id: int) -> str:
     """Return a device ID as uppercase hex, without its extra high bit."""
     return ("%x" % (se_id & 0xFF7FFFFF)).upper()
 
 
-def format_date_stamp(time_stamp):
+def format_date_stamp(time_stamp: float) -> str:
     """
     Format a Unix timestamp as a local date, YYYY-MM-DD.
 
@@ -633,7 +652,7 @@ def format_date_stamp(time_stamp):
     return time.strftime("%Y-%m-%d", time.localtime(time_stamp))
 
 
-def format_time_stamp(time_stamp):
+def format_time_stamp(time_stamp: float) -> str:
     """
     Format a Unix timestamp as a local time, HH:MM:SS.
 
@@ -646,7 +665,7 @@ def format_time_stamp(time_stamp):
     return time.strftime("%H:%M:%S", time.localtime(time_stamp))
 
 
-def format_date_time(time_stamp):
+def format_date_time(time_stamp: int) -> str:
     """
     Format a Unix timestamp as a local time string, using asctime.
 
@@ -666,7 +685,13 @@ def format_date_time(time_stamp):
         return "invalid"
 
 
-def log_device(dev_type, se_type, se_id, dev_len, dev_data):
+def log_device(
+    dev_type: str,
+    se_type: int,
+    se_id: str,
+    dev_len: int,
+    dev_data: dict[str, Any],
+) -> None:
     """
     Log a header line for a device, then each of its data items.
 

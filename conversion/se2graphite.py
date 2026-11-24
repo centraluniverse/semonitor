@@ -17,7 +17,7 @@ else:
     import syslog
 
 
-def log(*args):
+def log(*args: str) -> None:
     """Log a message, made of the space separated arguments, to syslog."""
     message = args[0] + " "
     for arg in args[1:]:

@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 class SyslogUDPHandler(socketserver.BaseRequestHandler):
     """Handle a UDP syslog message by logging it to the log file."""
 
-    def handle(self):
+    def handle(self) -> None:
         """Log the received message, and show it with the sender's address."""
         data = bytes.decode(self.request[0].strip())
         sys.stderr.write(f"{self.client_address[0]} :  {data}\n")

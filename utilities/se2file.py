@@ -7,9 +7,12 @@ import datetime as dt
 import sys
 import time
 from pathlib import Path
+from typing import TextIO
 
 
-def _open_input(args, files):
+def _open_input(
+    args: argparse.Namespace, files: contextlib.ExitStack
+) -> TextIO:
     """
     Open the file to read from, which stays open until files is closed.
 
@@ -32,7 +35,7 @@ def _open_input(args, files):
         raise SystemExit(1) from None
 
 
-def _output_path(args, curtime):
+def _output_path(args: argparse.Namespace, curtime: dt.datetime) -> str:
     """
     Return the path of the JSON file to write the message at curtime to.
 
@@ -51,13 +54,11 @@ def _output_path(args, curtime):
     curstore = curday if args.store_daily else curhour
     if args.make_daily_dir:
         Path(args.basedir, curday).mkdir(exist_ok=True)
-        return (
-            args.basedir + "/" + curday + "/" + args.prefix + curstore + ".json"
-        )
-    return args.basedir + "/" + args.prefix + curstore + ".json"
+        return f"{args.basedir}/{curday}/{args.prefix}{curstore}.json"
+    return f"{args.basedir}/{args.prefix}{curstore}.json"
 
 
-def main():
+def main() -> None:
     """Copy semonitor output lines into JSON files named by day and hour."""
     # parse the command line arguments
     args = getargs()
@@ -126,7 +127,7 @@ def main():
                     sys.stderr.write(f"Looped {lreport} times at {curstr}\n")
 
 
-def getargs():
+def getargs() -> argparse.Namespace:
     """
     Parse the command line arguments.
 

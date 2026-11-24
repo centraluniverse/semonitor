@@ -7,9 +7,14 @@ with SolarEdge inverters, including their CRC-16 checksums.
 
 import struct
 import time
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
 
 import se.logutils
+
+if TYPE_CHECKING:
+    from se.env import RunMode
+    from se.files import DataFile
+
 
 logger = se.logutils.get_logger(__name__)
 
@@ -40,7 +45,12 @@ class MsgSeq:
     data_out = 0
 
 
-def read_msg(in_file, rec_file, mode, state):
+def read_msg(
+    in_file: DataFile,
+    rec_file: BinaryIO | None,
+    mode: RunMode,
+    state: dict[str, Any],
+) -> tuple[bytes, bool]:
     """
     Read the next message from the input file.
 
@@ -89,7 +99,13 @@ def read_msg(in_file, rec_file, mode, state):
     return (msg, eof)
 
 
-def read_bytes(in_file, rec_file, length, mode, state):
+def read_bytes(
+    in_file: DataFile,
+    rec_file: BinaryIO | None,
+    length: int,
+    mode: RunMode,
+    state: dict[str, Any],
+) -> bytes:
     """
     Read the specified number of bytes from the input file.
 
@@ -114,7 +130,7 @@ def read_bytes(in_file, rec_file, length, mode, state):
     return in_buf
 
 
-def parse_msg(msg):
+def parse_msg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     """
     Parse a message into its sequence, addresses, function and data.
 
@@ -133,7 +149,9 @@ def parse_msg(msg):
     return (msg_seq, from_addr, to_addr, function, data)
 
 
-def reject_msg(msg, reason, *args):
+def reject_msg(
+    msg: bytes, reason: str, *args: object
+) -> tuple[int, int, int, int, bytes]:
     """
     Log why a message is rejected and dump the message data.
 
@@ -146,7 +164,7 @@ def reject_msg(msg, reason, *args):
     return (0, 0, 0, 0, b"")
 
 
-def validate_msg(msg):
+def validate_msg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     """
     Parse the header of a message and check its lengths and checksum.
 
@@ -197,7 +215,9 @@ def validate_msg(msg):
     return (msg_seq, from_addr, to_addr, function, data)
 
 
-def format_msg(msg_seq, from_addr, to_addr, function, data=b""):
+def format_msg(
+    msg_seq: int, from_addr: int, to_addr: int, function: int, data: bytes = b""
+) -> bytearray:
     """
     Build a complete message, with its length fields and checksum.
 
@@ -234,7 +254,9 @@ def format_msg(msg_seq, from_addr, to_addr, function, data=b""):
     return msg
 
 
-def send_msg(data_file, msg, rec_file):
+def send_msg(
+    data_file: DataFile, msg: bytes | bytearray, rec_file: BinaryIO | None
+) -> None:
     """Write a message, prefixed with the magic number, to the data file."""
     MsgSeq.data_out += 1
     logger.message("<--", MsgSeq.data_out, magic + msg, data_file.name)
@@ -243,7 +265,7 @@ def send_msg(data_file, msg, rec_file):
     record_msg(magic + msg, rec_file)
 
 
-def record_msg(msg, rec_file):
+def record_msg(msg: bytes | bytearray, rec_file: BinaryIO | None) -> None:
     """Write a message to the record file, if one is open."""
     if rec_file:
         rec_file.write(msg)
@@ -294,7 +316,7 @@ CRC_TABLE = [
 # fmt: on
 
 
-def calc_crc(data):
+def calc_crc(data: bytes | bytearray) -> int:
     """Return the CRC-16 checksum of data, using the table above."""
     crc = 0x5A5A  # initial value
     for d in data:
@@ -302,7 +324,7 @@ def calc_crc(data):
     return crc
 
 
-def log_msg_hdr(hdr):
+def log_msg_hdr(hdr: MsgHdr) -> None:
     """Log each field of a message header at the data log level."""
     logger.data("dataLen:    %04x", hdr.data_len)
     logger.data("dataLenInv: %04x", hdr.data_len_inv)

@@ -2,9 +2,13 @@
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, TextIO
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
-def open_input(args):
+def open_input(args: list[str]) -> TextIO:
     """
     Open the input of a conversion script.
 
@@ -28,7 +32,9 @@ def open_input(args):
         sys.exit(f"{sys.argv[0]}: {ex}")
 
 
-def unwrap_metrics_dict(mydict):
+def unwrap_metrics_dict(
+    mydict: dict[str, Any],
+) -> Iterator[tuple[str, dict[str, Any]]]:
     """
     Flatten (unwrap) the attributes stored in the parsed device dictionaries.
 
@@ -50,7 +56,7 @@ def unwrap_metrics_dict(mydict):
         and a {name: value} dictionary of its attributes.
     """
 
-    def nice(k):
+    def nice(k: object) -> str:
         # Remove characters which give Graphite or open (a file) problems.
         # Also drop the extra naming level (devices) that I don't need anymore.
         # TODO: tidy up and delete the removal of "devices" when testing is

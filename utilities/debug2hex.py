@@ -16,9 +16,11 @@ import binascii
 import contextlib
 import sys
 from pathlib import Path
+from typing import BinaryIO
 
 with contextlib.ExitStack() as files:
     log_file = files.enter_context(Path(sys.argv[1]).open())
+    data_file: BinaryIO
     try:
         data_file = files.enter_context(Path(sys.argv[2]).open("wb"))
     except IndexError:

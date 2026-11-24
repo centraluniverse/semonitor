@@ -14,6 +14,10 @@ another window before running semonitor.
 import logging
 import logging.handlers
 import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from io import TextIOWrapper
 
 
 class TimedRotatingFileHandlerUmasked(
@@ -34,7 +38,7 @@ class TimedRotatingFileHandlerUmasked(
     http://stackoverflow.com/questions/1407474/does-python-logging-handlers-rotatingfilehandler-allow-creation-of-a-group-writa
     """
 
-    def _open(self):
+    def _open(self) -> TextIOWrapper:
         """
         Open the log file with a group-writable umask.
 

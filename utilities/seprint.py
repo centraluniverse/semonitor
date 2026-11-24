@@ -4,9 +4,10 @@
 import json
 import sys
 from pathlib import Path
+from typing import TextIO
 
 
-def open_input(args):
+def open_input(args: list[str]) -> TextIO:
     """
     Open the input.
 

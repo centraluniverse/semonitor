@@ -10,7 +10,7 @@ import logging
 import logging.handlers
 import re
 import sys
-from collections import namedtuple
+from typing import NamedTuple, NoReturn
 
 import serial.tools.list_ports
 
@@ -18,31 +18,30 @@ import se.logutils
 
 logger = logging.getLogger(__name__)
 
+
 # run environment that is derived from the arguments that defines how the
 # program will behave
-RunMode = namedtuple(
-    "RunMode",
-    (
-        "serial_device",  # boolean
-        "serial_type",  # serial device type: "2" or "4"
-        "passive_mode",  # boolean
-        "master_mode",  # boolean
-        "following",  # boolean
-    ),
-)
+class RunMode(NamedTuple):
+    """How the program behaves, derived from the arguments."""
+
+    serial_device: bool
+    serial_type: str | None  # serial device type: "2" or "4"
+    passive_mode: bool
+    master_mode: bool
+    following: bool
 
 
 class SeArgumentParser(argparse.ArgumentParser):
     """Argument parser that prints its usage and exits on errors."""
 
-    def error(self, message):
+    def error(self, message: str) -> NoReturn:
         """Print usage, write the message to stderr and exit with status 2."""
         self.print_usage()
         sys.stderr.write(message + "\n")
         sys.exit(2)
 
 
-def validated_commands(command_str):
+def validated_commands(command_str: str) -> list[list[str]]:
     """
     Split and validate a "/"-separated list of commands.
 
@@ -59,7 +58,7 @@ def validated_commands(command_str):
     Raises:
         argparse.ArgumentTypeError: If a command is malformed.
     """
-    commands = []
+    commands: list[list[str]] = []
     for c in command_str.split("/"):
         if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
             msg = f"Invalid command: {c}"
@@ -68,7 +67,7 @@ def validated_commands(command_str):
     return commands
 
 
-def validated_slaves(slave_str):
+def validated_slaves(slave_str: str) -> list[str]:
     """
     Split and validate a comma-separated list of hex slave IDs.
 
@@ -91,7 +90,7 @@ def validated_slaves(slave_str):
 
 
 # the parser of the command line
-def _make_parser():
+def _make_parser() -> SeArgumentParser:
     """
     Build the parser of the command line arguments.
 
@@ -187,13 +186,14 @@ def _make_parser():
     return parser
 
 
-def _configure_logging(args):
+def _configure_logging(args: argparse.Namespace) -> None:
     """Configure the root logger from the log file and verbosity options."""
     stream_formatter = logging.Formatter("%(message)s")
     file_formatter = logging.Formatter(
         "%(asctime)s %(message)s", datefmt="%b %d %H:%M:%S"
     )
 
+    handler: logging.Handler
     if args.logfile == "syslog":
         handler = logging.handlers.SysLogHandler(address="/dev/log")
         handler.setFormatter(stream_formatter)
@@ -222,7 +222,7 @@ def _configure_logging(args):
     root_logger.addHandler(handler)
 
 
-def _is_serial_device(args):
+def _is_serial_device(args: argparse.Namespace) -> bool:
     """
     Find out if the data source is a serial device.
 
@@ -251,7 +251,12 @@ def _is_serial_device(args):
     return serial_device
 
 
-def _validate_serial(parser, args, *, serial_device):
+def _validate_serial(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    *,
+    serial_device: bool,
+) -> None:
     """Validate the device type against the serial device."""
     # NB The mode of an RS232 device is not made active here, see Issue #12
     if serial_device:
@@ -269,7 +274,9 @@ def _validate_serial(parser, args, *, serial_device):
         )
 
 
-def _validate_mode(parser, args):
+def _validate_mode(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> bool:
     """
     Validate the master and command mode.
 
@@ -301,7 +308,7 @@ def _validate_mode(parser, args):
     return passive_mode
 
 
-def _log_arguments(args):
+def _log_arguments(args: argparse.Namespace) -> None:
     """Log the arguments and options."""
     for k, v in sorted(vars(args).items()):
         value = v
@@ -314,7 +321,7 @@ def _log_arguments(args):
         logger.info("%s: %s", k, value)
 
 
-def get_args():
+def get_args() -> tuple[argparse.Namespace, RunMode]:
     """
     Get the arguments from the command line, or argv, and validate them.
 

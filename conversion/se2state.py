@@ -10,13 +10,18 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from common import open_input
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 
 initialize = False
 
 
-def sum_items(item_dict, item_attr):
+def sum_items(item_dict: dict[str, Any], item_attr: str) -> float:
     """
     Return the sum of an attribute over the items in a dictionary.
 
@@ -36,7 +41,7 @@ def sum_items(item_dict, item_attr):
     return item_sum
 
 
-def avg_items(item_dict, item_attr):
+def avg_items(item_dict: dict[str, Any], item_attr: str) -> float:
     """
     Return the average of an attribute over the items in a dictionary.
 
@@ -55,7 +60,7 @@ def avg_items(item_dict, item_attr):
         return 0
 
 
-def zeroed_state(inverters=()):
+def zeroed_state(inverters: Iterable[str] = ()) -> dict[str, Any]:
     """Return a state with zeroed statistics, and zeroed inverters if given."""
     stats = {
         "Vac": 0.0,
@@ -74,7 +79,7 @@ def zeroed_state(inverters=()):
     return state_dict
 
 
-def write_state(state_dict, out_file_name):
+def write_state(state_dict: dict[str, Any], out_file_name: str) -> None:
     """Write the state dictionary to the state file as JSON."""
     with Path(out_file_name).open("w") as out_file:
         json.dump(state_dict, out_file)

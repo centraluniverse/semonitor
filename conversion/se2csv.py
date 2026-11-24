@@ -6,12 +6,13 @@ import contextlib
 import csv
 import json
 from pathlib import Path
+from typing import NoReturn
 
 from common import unwrap_metrics_dict
 
 if __name__ == "__main__":
 
-    def deprecated(_s):
+    def deprecated(_s: str) -> NoReturn:
         """
         Reject a deprecated command line option with an error.
 

@@ -80,7 +80,7 @@ class Se2Influx:
                 points written, or None to log nothing.
         """
         self.influx_params = influx_params
-        self.log_path = log_params.path
+        self.log_path = log_params.path or ""
         self.max_log_size = log_params.max_size
         self.stat_timer_secs = stat_timer_secs
 
@@ -90,8 +90,8 @@ class Se2Influx:
         if self.local_tz is None:
             sys.exit(f"Time-zone not found: {local_tz}")
 
-        self.writer_queue = queue.Queue(maxsize=queue_size)
-        self.logger_queue = queue.Queue(maxsize=queue_size)
+        self.writer_queue: queue.Queue[str] = queue.Queue(maxsize=queue_size)
+        self.logger_queue: queue.Queue[str] = queue.Queue(maxsize=queue_size)
         self.shutdown = threading.Event()
 
     def run(self) -> None:
@@ -212,7 +212,7 @@ class Se2Influx:
             except Exception:
                 logger.exception("Error writing to influx db")
 
-    def _create_database(self, db_client) -> bool:
+    def _create_database(self, db_client: influxdb.InfluxDBClient) -> bool:
         """
         Create the database if it doesn't exist, and return if it is there.
 

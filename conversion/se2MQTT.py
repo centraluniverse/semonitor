@@ -30,12 +30,13 @@ import getopt
 import json
 import sys
 import time
+from typing import Any
 
 import paho.mqtt.client as mqtt
 from common import open_input
 
 # state values
-state_dict = {"inverters": {}, "optimizers": {}}
+state_dict: dict[str, Any] = {"inverters": {}, "optimizers": {}}
 
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "c:u:p:s:t:")

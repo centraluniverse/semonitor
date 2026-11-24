@@ -41,10 +41,10 @@ import binascii
 import logging
 import struct
 import time
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ sp = "\n\t\t\t\t\t\t: "
 nan = float("nan")
 
 
-def is_zero(name):
+def is_zero(name: str) -> tuple[str, Callable[[Any], bool]]:
     """
     Build the hypothesis that the item `name` is always zero.
 
@@ -67,7 +67,7 @@ def is_zero(name):
     return (f"self['{name}'] == 0", lambda dev: dev[name] == 0)
 
 
-def is_small(name):
+def is_small(name: str) -> tuple[str, Callable[[Any], bool]]:
     """
     Build the hypothesis that the float item `name` is below 10**25.
 
@@ -83,7 +83,7 @@ def is_small(name):
     )
 
 
-class ParseDevice(dict):
+class ParseDevice(dict[str, Any]):
     """
     ParseDevice itself can only do a very basic parse of a seData block.
 
@@ -113,7 +113,7 @@ class ParseDevice(dict):
     # [paramLen, paramInFmt, paramName, outFormatFn (can be None),
     # out (to CSV) True or False, comment]
 
-    field_defs: ClassVar[list[list[Any]]] = [
+    field_defs: Sequence[list[Any]] = [
         # The following standard device header fields are automatically parsed
         # for all device types.
         # These items do *not* need to be defined! They are:
@@ -153,7 +153,7 @@ class ParseDevice(dict):
     # for the common cases.
     _hypotheses: ClassVar[list[tuple[str, Callable[[Any], bool]]]] = []
 
-    def __new__(cls, data, *, explorer=False):
+    def __new__(cls, data: bytes, *, explorer: bool = False) -> Self:
         """Return the subclass instance that matches the se_type of the data."""
         # Some fancy footwork so that I can always start to create a
         # ParseDevice, but actually get a subclass which is appropriate for the
@@ -163,7 +163,7 @@ class ParseDevice(dict):
         (se_type, _se_id, _dev_len) = struct.unpack("<HLH", data[0:dev_hdr_len])
 
         # Search for a subclass which can handle this seType
-        device_class = cls
+        device_class: type[Self] = cls
         for subclass in cls.__subclasses__():
             if subclass.se_type == se_type:
                 device_class = subclass
@@ -177,7 +177,7 @@ class ParseDevice(dict):
             if explorer:
                 # a special ParseDevice which tries almost every field parsing
                 # it knows about
-                device_class = ParseDeviceExplorer
+                device_class = cast("type[Self]", ParseDeviceExplorer)
 
         # Create the dictionary of the chosen class directly (and not with
         # super().__new__ or the class itself, which would redirect to this
@@ -208,7 +208,7 @@ class ParseDevice(dict):
         return new_instance
 
     @staticmethod
-    def parse_id(se_id):
+    def parse_id(se_id: int) -> str:
         """
         Return the device id as an upper-case hex string, bit 23 cleared.
 
@@ -221,7 +221,7 @@ class ParseDevice(dict):
         return ("%x" % (se_id & 0xFF7FFFFF)).upper()
 
     @staticmethod
-    def format_date_stamp(time_stamp):
+    def format_date_stamp(time_stamp: float) -> str:
         """
         Return the local date of a Unix timestamp, or "invalid".
 
@@ -238,7 +238,7 @@ class ParseDevice(dict):
             return "invalid"
 
     @staticmethod
-    def format_time_stamp(time_stamp):
+    def format_time_stamp(time_stamp: float) -> str:
         """
         Format a Unix timestamp as a local time, HH:MM:SS.
 
@@ -255,7 +255,7 @@ class ParseDevice(dict):
             return "invalid"
 
     @staticmethod
-    def hex_data(data):
+    def hex_data(data: bytes) -> str:
         """
         Convert a string of bytes into a nicely formatted hex string.
 
@@ -268,7 +268,7 @@ class ParseDevice(dict):
         """
         line_size = 16
 
-        def hex_line(data):
+        def hex_line(data: bytes) -> str:
             return " ".join(f"{x:02x}" for x in data)
 
         hex_lines = []
@@ -284,7 +284,7 @@ class ParseDevice(dict):
         return " | ".join(hex_lines)
 
     @staticmethod
-    def unhex_data(hex_data):
+    def unhex_data(hex_data: str) -> bytes:
         """
         Convert a hex representation into bytes, the inverse of hex_data.
 
@@ -297,7 +297,7 @@ class ParseDevice(dict):
         """
         return binascii.unhexlify(hex_data.replace("|", "").replace(" ", ""))
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         """
         Compare the items, and the device type and id kept outside of them.
 
@@ -317,14 +317,14 @@ class ParseDevice(dict):
             )
         return dict.__eq__(self, other)
 
-    def __ne__(self, other):
+    def __ne__(self, other: object) -> bool:
         """Return the opposite of __eq__ (dict defines its own __ne__)."""
         result = self.__eq__(other)
         return result if result is NotImplemented else not result
 
     __hash__ = None
 
-    def __init__(self, _data, **_kwargs):
+    def __init__(self, _data: bytes, **_kwargs: object) -> None:
         """
         Do nothing: __new__ has parsed the data block already.
 
@@ -335,7 +335,7 @@ class ParseDevice(dict):
         """
         super().__init__()
 
-    def parse_dev_table(self, data):
+    def parse_dev_table(self, data: bytes) -> None:
         """
         Parse the header and every field of the data block into self.
 
@@ -378,7 +378,7 @@ class ParseDevice(dict):
         if self.field_defs_len < dev_len:
             # By default, convert any remaining undefined bytes to their
             # representation as a hexadecimal string.
-            self.field_defs.append(
+            cast("list[list[Any]]", self.field_defs).append(
                 [
                     dev_len - self.field_defs_len,
                     "hex",
@@ -402,7 +402,9 @@ class ParseDevice(dict):
             self._format_field(param_name, out_format_fn)
             data_ptr += param_len
 
-    def _unpack_field(self, param_name, param_fmt, raw):
+    def _unpack_field(
+        self, param_name: str, param_fmt: str, raw: bytes
+    ) -> None:
         """Unpack the raw bytes of a field into self."""
         # Extract the field
         if param_fmt == "hex":
@@ -432,7 +434,7 @@ class ParseDevice(dict):
                     self[param_name].decode("utf-8").strip("\x00")
                 )
 
-    def _format_field(self, param_name, out_format_fn):
+    def _format_field(self, param_name: str, out_format_fn: Any) -> None:
         """Format the value of a field in self, if it has a format."""
         # Optionally format the field
         if out_format_fn == "dateTime":
@@ -455,15 +457,15 @@ class ParseDevice(dict):
         elif out_format_fn is not None:
             self[param_name] = out_format_fn(self[param_name])
 
-    def set_derivation_defaults(self):
+    def set_derivation_defaults(self) -> None:
         """Set every derived item to its default value."""
         for param_name, param_default, _out, _comment in self._derivn:
             self[param_name] = param_default
 
-    def code_derivations(self):
+    def code_derivations(self) -> None:
         """Calculate derived items. Nothing here; subclasses override it."""
 
-    def check_hypotheses(self):
+    def check_hypotheses(self) -> None:
         """Log a warning for each hypothesis that does not hold."""
         for hypothesis, holds in self._hypotheses:
             if not holds(self):
@@ -478,7 +480,7 @@ class ParseDevice(dict):
                 ]
                 logger.warning(" ".join(msg))
 
-    def wrap_in_ids(self):
+    def wrap_in_ids(self) -> dict[str, Any]:
         """
         Wrap the parsed items in a dict of dicts keyed by device identifiers.
 
@@ -502,7 +504,7 @@ class ParseDevice(dict):
         return {self.dev_type: {self._seId: self}}
 
     @classmethod
-    def item_names(cls):
+    def item_names(cls) -> list[str]:
         """
         Return the names of the items written to CSV and Graphite.
 
@@ -542,7 +544,7 @@ class ParseDevice(dict):
         return dev_item_names
 
     @property
-    def field_defs_len(self):
+    def field_defs_len(self) -> int:
         """The total number of bytes described by field_defs."""
         return sum(
             itemLen
@@ -550,7 +552,7 @@ class ParseDevice(dict):
         )
 
     @classmethod
-    def item_defs(cls):
+    def item_defs(cls) -> str:
         """
         Produce a pretty report on the item definitions parsed by this class.
 
@@ -611,7 +613,7 @@ class ParseDevice0x0030(ParseDevice):
     se_type = 0x0030
     _dev_name = "batteries"
     dev_type = f"{_dev_name}_{se_type:#06x}"
-    field_defs: ClassVar[list[list[Any]]] = [
+    field_defs: Sequence[list[Any]] = [
         # device specific fields
         #  [paramLen, paramInFmt, paramName, outFormatFn (can be None),
         #   out (to CSV or Graphite) True or False, comment]
@@ -707,7 +709,7 @@ class ParseDevice0x0030(ParseDevice):
         is_small("AlwaysZero_70_float"),
     ]
 
-    def wrap_in_ids(self):
+    def wrap_in_ids(self) -> dict[str, Any]:
         """
         Wrap the parsed items in a dict of dicts keyed by device identifiers.
 
@@ -737,7 +739,7 @@ class ParseDevice0x0022(ParseDevice):
     se_type = 0x0022
     _dev_name = "meters"
     dev_type = f"{_dev_name}_{se_type:#06x}"
-    field_defs: ClassVar[list[list[Any]]] = [
+    field_defs: Sequence[list[Any]] = [
         # device specific fields
         #  [paramLen, paramInFmt, paramName, outFormatFn (can be None),
         #   out (to CSV or Graphite) True or False, comment]
@@ -968,7 +970,7 @@ class ParseDevice0x0022(ParseDevice):
         is_zero("AlwaysZero_off34_int2"),
     ]
 
-    def code_derivations(self):
+    def code_derivations(self) -> None:
         """Replace the bogus large negative P2X values with NaN."""
         # Filter out some sporadic 'NaN'-like values which appear in P2X.  The
         # hex value is the BIG endian version of a Python NaN. Read as LITTLE
@@ -981,7 +983,7 @@ class ParseDevice0x0022(ParseDevice):
         if self["P2X"] < -3 * 10**38:
             self["P2X"] = nan
 
-    def wrap_in_ids(self):
+    def wrap_in_ids(self) -> dict[str, Any]:
         """
         Wrap the parsed items in a dict of dicts keyed by device identifiers.
 
@@ -1038,11 +1040,11 @@ class ParseDeviceExplorer(ParseDevice):
     se_type = 0xFFFF  # dummy value since ParseDeviceExplorer will "parse" any se_type (albeit overly enthusiastically!)
     _dev_name = "explore"
     dev_type = f"{_dev_name}_{se_type:#06x}"
-    field_defs: ClassVar[list[list[Any]]] = []
+    field_defs: Sequence[list[Any]] = []
     _item_names: ClassVar[list[str]] = ["seType", "seId", "devLen", "devType"]
     _field_defs_len = 0
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         """
         Compare the explorer attributes, as well as those of ParseDevice.
 
@@ -1062,14 +1064,14 @@ class ParseDeviceExplorer(ParseDevice):
             )
         return ParseDevice.__eq__(self, other)
 
-    def __ne__(self, other):
+    def __ne__(self, other: object) -> bool:
         """Return the opposite of __eq__ (dict defines its own __ne__)."""
         result = self.__eq__(other)
         return result if result is NotImplemented else not result
 
     __hash__ = None
 
-    def parse_dev_table(self, data):
+    def parse_dev_table(self, data: bytes) -> None:
         """
         Parse the data block in as many ways as possible.
 
@@ -1124,7 +1126,7 @@ class ParseDeviceExplorer(ParseDevice):
             # beginning at offset.
             self.parse_at_offset(data[data_ptr:], offset, dev_len)
 
-    def parse_at_offset(self, data, offset, devlen):
+    def parse_at_offset(self, data: bytes, offset: int, devlen: int) -> None:
         """
         Parse (up to) 4 bytes of data at offset, in as many ways as it can.
 
@@ -1191,7 +1193,7 @@ class ParseDeviceExplorer(ParseDevice):
             self._item_names.append(f"Time_offset{offset:03}")
 
     @classmethod
-    def item_names(cls):
+    def item_names(cls) -> list[str]:
         """
         Return the item names collected by the exploratory parser.
 
@@ -1203,12 +1205,12 @@ class ParseDeviceExplorer(ParseDevice):
         return cls._item_names
 
     @property
-    def field_defs_len(self):
+    def field_defs_len(self) -> int:
         """The byte length of the data block, from its header."""
         return self._field_defs_len
 
     @classmethod
-    def item_defs(cls):
+    def item_defs(cls) -> str:
         """
         Return a report describing the exploratory parser's items.
 
@@ -1229,7 +1231,7 @@ a step towards deciphering a new se_type block, and creating a more sensible par
         return "\n".join(msg)
 
 
-def merge_update(dict1, dict2):
+def merge_update(dict1: dict[str, Any], dict2: dict[str, Any]) -> None:
     """
     Merge only the new elements of a nested dict2 into the master dict1.
 

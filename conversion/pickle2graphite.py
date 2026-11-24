@@ -31,6 +31,7 @@ import socket
 import struct
 import sys
 import time
+from typing import Any, TextIO
 
 from common import open_input, unwrap_metrics_dict
 
@@ -41,7 +42,7 @@ else:
     import syslog
 
 
-def log(*args):
+def log(*args: str) -> None:
     """Log a message, made of the space separated arguments, to syslog."""
     message = args[0] + " "
     for arg in args[1:]:
@@ -76,7 +77,7 @@ for opt in opts:
         following = True
 
 
-def get_json_str(in_file, following):
+def get_json_str(in_file: TextIO, *, following: bool) -> str:
     """
     Read the next line of JSON from the input.
 
@@ -99,7 +100,7 @@ def get_json_str(in_file, following):
     return json_str
 
 
-class Pickle2Graphite(list):
+class Pickle2Graphite(list[tuple[str, tuple[float, str]]]):
     """
     Convert a nested dictionary of metrics into the list of tuples Graphite
     needs.
@@ -108,7 +109,7 @@ class Pickle2Graphite(list):
     interface, ready to be sent to carbon's pickle listener port.
     """
 
-    def __init__(self, metrics_dict, base):
+    def __init__(self, metrics_dict: dict[str, Any], base: str) -> None:
         """
         Build the list of (name, (timestamp, value)) tuples from metrics_dict.
 
@@ -169,7 +170,7 @@ class Pickle2Graphite(list):
                         # It is not a numeric metric
                         pass
 
-    def send(self, graphite_socket):
+    def send(self, graphite_socket: socket.socket) -> None:
         """
         Pickle the metrics and send them to the Graphite socket.
 
@@ -197,7 +198,7 @@ if __name__ == "__main__":
     # default.
     graphite_socket.connect((host_name, port))
     with in_file:
-        json_str = get_json_str(in_file, following)
+        json_str = get_json_str(in_file, following=following)
         while json_str != "":
             try:
                 in_dict = json.loads(json_str)
@@ -211,5 +212,5 @@ if __name__ == "__main__":
                     "=" * 80,
                     "\n",
                 )
-            json_str = get_json_str(in_file, following)
+            json_str = get_json_str(in_file, following=following)
     graphite_socket.close()
