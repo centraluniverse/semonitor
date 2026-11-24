@@ -8,7 +8,6 @@ performance data, and can send commands and act as an RS485 master.
 """
 
 import dataclasses
-import logging
 import os
 import struct
 import sys
@@ -23,7 +22,7 @@ import se.files
 import se.logutils
 import se.msg
 
-logger = logging.getLogger(__name__)
+logger = se.logutils.get_logger(__name__)
 
 # action parameters
 COMMAND_DELAY = 2

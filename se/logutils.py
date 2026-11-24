@@ -17,31 +17,32 @@ logging.addLevelName(LOG_LEVEL_DATA, "DATA")
 logging.addLevelName(LOG_LEVEL_RAW, "RAW")
 
 
-def _data_log(self, msg, *args, **kwargs):
-    """Log a message at the DATA level."""
-    if self.isEnabledFor(LOG_LEVEL_DATA):
-        self._log(LOG_LEVEL_DATA, msg, args, **kwargs)
+class SeLogger(logging.Logger):
+    """A logger with methods for the additional levels, and for messages."""
 
+    def data(self, msg, *args, **kwargs):
+        """Log a message at the DATA level."""
+        if self.isEnabledFor(LOG_LEVEL_DATA):
+            self._log(LOG_LEVEL_DATA, msg, args, **kwargs)
 
-def _raw_log(self, msg, *args, **kwargs):
-    """Log a message at the RAW level."""
-    if self.isEnabledFor(LOG_LEVEL_RAW):
-        self._log(LOG_LEVEL_RAW, msg, args, **kwargs)
+    def raw(self, msg, *args, **kwargs):
+        """Log a message at the RAW level."""
+        if self.isEnabledFor(LOG_LEVEL_RAW):
+            self._log(LOG_LEVEL_RAW, msg, args, **kwargs)
 
-
-def _message_log(self, direction, seq, msg, end_point=""):
-    """Log an incoming or outgoing data message, and its raw data."""
-    # Call the internal _log() method to report the caller properly.
-    if not self.isEnabledFor(logging.DEBUG):
-        return
-    self._log(
-        logging.DEBUG,
-        "%s %s message: %s length: %s",
-        (end_point, direction, seq, len(msg)),
-    )
-    if self.isEnabledFor(LOG_LEVEL_RAW):
-        for line in format_data(msg):
-            self._log(LOG_LEVEL_RAW, line, ())
+    def message(self, direction, seq, msg, end_point=""):
+        """Log an incoming or outgoing data message, and its raw data."""
+        # Call the internal _log() method to report the caller properly.
+        if not self.isEnabledFor(logging.DEBUG):
+            return
+        self._log(
+            logging.DEBUG,
+            "%s %s message: %s length: %s",
+            (end_point, direction, seq, len(msg)),
+        )
+        if self.isEnabledFor(LOG_LEVEL_RAW):
+            for line in format_data(msg):
+                self._log(LOG_LEVEL_RAW, line, ())
 
 
 def format_data(data):
@@ -53,9 +54,20 @@ def format_data(data):
         )
 
 
-logging.Logger.data = _data_log
-logging.Logger.raw = _raw_log
-logging.Logger.message = _message_log
+logging.setLoggerClass(SeLogger)
+
+
+def get_logger(name):
+    """
+    Return the logger with the given name, which has the additional levels.
+
+    Args:
+        name: The name of the logger.
+
+    Returns:
+        The logger, a SeLogger.
+    """
+    return logging.getLogger(name)
 
 
 def set_state(state, item, value):

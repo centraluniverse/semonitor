@@ -6,7 +6,6 @@ values back into bytes. Parsed device data is written out as JSON lines.
 """
 
 import json
-import logging
 import struct
 import time
 
@@ -31,7 +30,7 @@ from se.dataparams import (
     OPT_ITEMS,
 )
 
-logger = logging.getLogger(__name__)
+logger = se.logutils.get_logger(__name__)
 
 
 # the device types in the data of a performance data message

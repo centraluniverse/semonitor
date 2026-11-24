@@ -5,14 +5,13 @@ Reads, parses, formats, validates and sends the framed messages exchanged
 with SolarEdge inverters, including their CRC-16 checksums.
 """
 
-import logging
 import struct
 import time
 from typing import NamedTuple
 
 import se.logutils
 
-logger = logging.getLogger(__name__)
+logger = se.logutils.get_logger(__name__)
 
 SLEEP_INTERVAL = 0.1
 
