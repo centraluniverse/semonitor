@@ -152,22 +152,22 @@ class Pickle2Graphite(list):
                         # does this too, but why clog the
                         # network?)
                         test = float(dev_attrs[dev_attr])
-                        if math.isnan(test):
-                            # It's a NaN!
-                            pass
-                        else:
-                            full_name = f"{base}{base_name}.{dev_attr}"
-                            # A nested tuple as per the expectations of the
-                            # pickle Graphite interface
-                            self.append(
-                                (
-                                    full_name,
-                                    (time_stamp, str(dev_attrs[dev_attr])),
-                                )
-                            )
-                    except ValueError:
+                    except TypeError, ValueError:
                         # It is not a numeric metric
+                        continue
+                    if math.isnan(test):
+                        # It's a NaN!
                         pass
+                    else:
+                        full_name = f"{base}{base_name}.{dev_attr}"
+                        # A nested tuple as per the expectations of the
+                        # pickle Graphite interface
+                        self.append(
+                            (
+                                full_name,
+                                (time_stamp, str(dev_attrs[dev_attr])),
+                            )
+                        )
 
     def send(self, graphite_socket):
         """
