@@ -160,3 +160,13 @@ convention = "google"
     "S301",    # suspicious-pickle-usage
     "S603",    # subprocess-without-shell-equals-true
 ]
+
+[tool.mypy]
+strict = true
+files = ["semonitor.py", "se", "conversion", "tests", "utilities"]
+mypy_path = "conversion"
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["influxdb.*"]
+ignore_missing_imports = true  # It has no type hints, nor stubs.

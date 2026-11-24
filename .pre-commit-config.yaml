@@ -161,6 +161,19 @@ repos:
         entry: ruff check --fix --exit-non-zero-on-fix
         types_or: [python, pyi]
 
+      - id: mypy
+        name: mypy
+        language: python
+        additional_dependencies:
+          - mypy
+          - pytest
+          - types-paho-mqtt
+          - types-pyserial
+          - types-python-dateutil
+        entry: mypy
+        pass_filenames: false
+        types_or: [python, pyi]
+
       - id: outdated-hook-environments
         name: outdated hook environments
         language: unsupported
