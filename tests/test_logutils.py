@@ -17,8 +17,8 @@ def hex_line(data: bytes | list[int]) -> str:
 
 
 @pytest.fixture
-def logger() -> logging.Logger:
-    return logging.getLogger(LOGGER_NAME)
+def logger() -> se.logutils.SeLogger:
+    return se.logutils.get_logger(LOGGER_NAME)
 
 
 def test_the_custom_levels_are_named_and_below_debug() -> None:

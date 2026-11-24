@@ -3,14 +3,13 @@
 import time
 import struct
 import json
-import logging
 import se.logutils
 import se.commands
 from se.dataparams import *
 from se.datadevices import ParseDevice, merge_update
 import codecs
 
-logger = logging.getLogger(__name__)
+logger = se.logutils.get_logger(__name__)
 
 # message debugging sequence numbers
 outSeq = 0

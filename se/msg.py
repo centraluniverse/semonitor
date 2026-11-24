@@ -3,13 +3,12 @@
 import struct
 import os
 import time
-import logging
 import datetime
 import se.logutils
 import binascii
 from builtins import bytes
 
-logger = logging.getLogger(__name__)
+logger = se.logutils.get_logger(__name__)
 
 sleepInterval = .1
 

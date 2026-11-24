@@ -12,10 +12,9 @@ import se.files
 import se.msg
 import se.data
 import se.commands
-import logging
 from builtins import bytes
 
-logger = logging.getLogger(__name__)
+logger = se.logutils.get_logger(__name__)
 
 # action parameters
 COMMAND_DELAY = 2
