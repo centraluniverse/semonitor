@@ -437,6 +437,8 @@ def get_args():
     """
     parser = _make_parser()
     args = parser.parse_args()
+    if not args.logfile:
+        parser.error("The log destination must not be empty")
     if args.rated_power is None:
         args.rated_power = {}
     _configure_logging(args)
