@@ -1139,7 +1139,6 @@ def test_explorer_item_is_wrapped_by_its_type(record: bytes) -> None:
     assert list(wrapped["explore_0x0018"].values()) == [dev]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #43")
 @pytest.mark.parametrize("record", UNKNOWN)
 def test_explorer_item_is_wrapped_by_the_same_id_as_other_devices(
     record: bytes,
@@ -1495,7 +1494,7 @@ def test_explorer_keeps_the_device_type_and_serial_unsigned() -> None:
     assert dev["seType"] == "0x8001"
     assert dev.dev_type == "explore_0x8001"
     assert dev.se_type == 0x8001
-    assert list(dev.wrap_in_ids()["explore_0x8001"]) == [0x7F104920]
+    assert list(dev.wrap_in_ids()["explore_0x8001"]) == ["7F104920"]
 
 
 def test_explorer_reads_four_byte_integers_unsigned() -> None:
