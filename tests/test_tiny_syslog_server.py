@@ -73,7 +73,6 @@ class Handler:
 # --- set up ------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_the_log_directory_is_created_when_it_does_not_exist(
     workdir: Path, load: Callable[..., Any]
 ) -> None:
@@ -82,7 +81,6 @@ def test_the_log_directory_is_created_when_it_does_not_exist(
     assert (workdir / "logFiles").is_dir()
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_an_existing_log_directory_and_log_are_kept(
     workdir: Path, load: Callable[..., Any]
 ) -> None:
@@ -95,14 +93,12 @@ def test_an_existing_log_directory_and_log_are_kept(
     assert log_text(workdir) == "earlier message\nnew message\n"
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_the_log_file_is_in_the_log_directory(load: Callable[..., Any]) -> None:
     namespace = load()
 
     assert namespace["LOG_FILE"] == f"{namespace['LOG_DIR']}/syslog.log"
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_the_server_listens_on_the_syslog_port_on_localhost(
     load: Callable[..., Any],
 ) -> None:
@@ -115,7 +111,6 @@ def test_the_server_listens_on_the_syslog_port_on_localhost(
 # --- handler -----------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_a_message_is_logged_to_the_file_as_it_was_received(
     workdir: Path, load: Callable[..., Any]
 ) -> None:
@@ -128,7 +123,6 @@ def test_a_message_is_logged_to_the_file_as_it_was_received(
     assert log_text(workdir) == "<13>Jan  1 12:00:00 host app: hello\n"
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_messages_are_appended_in_order(
     workdir: Path, load: Callable[..., Any]
 ) -> None:
@@ -140,7 +134,6 @@ def test_messages_are_appended_in_order(
     assert log_text(workdir).splitlines() == ["one", "two", "three"]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_surrounding_whitespace_is_removed(
     workdir: Path, load: Callable[..., Any]
 ) -> None:
@@ -151,7 +144,6 @@ def test_surrounding_whitespace_is_removed(
     assert log_text(workdir) == "padded message\n"
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_the_message_is_shown_with_the_address_of_the_sender(
     load: Callable[..., Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -161,13 +153,13 @@ def test_the_message_is_shown_with_the_address_of_the_sender(
         namespace["SyslogUDPHandler"], b"hello", ("198.51.100.4", 5140)
     ).handle()
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "198.51.100.4" in out
     assert "hello" in out
     assert "5140" not in out
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
+@pytest.mark.xfail(strict=True, reason="Issue #84")
 def test_a_message_that_is_not_valid_utf8_is_still_logged(
     workdir: Path, load: Callable[..., Any]
 ) -> None:
@@ -178,7 +170,6 @@ def test_a_message_that_is_not_valid_utf8_is_still_logged(
     assert "broken" in log_text(workdir)
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_an_empty_message_does_not_break_the_handler(
     workdir: Path, load: Callable[..., Any]
 ) -> None:
@@ -189,7 +180,6 @@ def test_an_empty_message_does_not_break_the_handler(
     assert log_text(workdir) == "\n"
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_the_handler_is_a_datagram_request_handler(
     load: Callable[..., Any],
 ) -> None:
@@ -227,7 +217,6 @@ def fake_server(monkeypatch: pytest.MonkeyPatch) -> Any:
     return FakeServer
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_main_serves_the_handler_on_the_configured_address(
     load: Callable[..., Any], fake_server: Any
 ) -> None:
@@ -239,7 +228,6 @@ def test_main_serves_the_handler_on_the_configured_address(
     assert server.poll_interval == 0.5
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_importing_does_not_start_a_server(
     load: Callable[..., Any], fake_server: Any
 ) -> None:
@@ -248,7 +236,6 @@ def test_importing_does_not_start_a_server(
     assert fake_server.created == []
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_control_c_stops_the_server_with_a_message(
     load: Callable[..., Any],
     fake_server: Any,
@@ -258,10 +245,9 @@ def test_control_c_stops_the_server_with_a_message(
 
     load("__main__")
 
-    assert "Shutting down" in capsys.readouterr().out
+    assert "Shutting down" in capsys.readouterr().err
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 @pytest.mark.parametrize(
     "error", [PermissionError("port 514"), OSError("in use")]
 )
@@ -277,7 +263,6 @@ def test_failing_to_bind_is_not_hidden(
         load("__main__")
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #17")
 def test_a_system_exit_is_passed_on(
     load: Callable[..., Any], fake_server: Any
 ) -> None:
