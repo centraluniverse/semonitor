@@ -10,9 +10,12 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from common import open_input
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 initialize = False
 
@@ -56,6 +59,25 @@ def avg_items(item_dict: dict[str, Any], item_attr: str) -> float:
         return 0
 
 
+def zeroed_state(inverters: Iterable[str] = ()) -> dict[str, Any]:
+    """Return a state with zeroed statistics, and zeroed inverters if given."""
+    stats = {
+        "Vac": 0.0,
+        "Pac": 0.0,
+        "Eac": 0.0,
+        "Eday": 0.0,
+        "Etot": 0.0,
+        "Temp": 0.0,
+    }
+    state_dict = {
+        "inverters": {"stats": dict(stats)},
+        "optimizers": {"stats": {"Temp": 0.0}},
+    }
+    for inverter in inverters:
+        state_dict["inverters"][inverter] = dict(stats)
+    return state_dict
+
+
 def write_state(state_dict: dict[str, Any], out_file_name: str) -> None:
     """Write the state dictionary to the state file as JSON."""
     with Path(out_file_name).open("w") as out_file:
@@ -74,29 +96,7 @@ for opt in opts:
 
 # initialize the state dictionary
 if initialize:
-    # zero the statistics
-    state_dict: dict[str, Any] = {
-        "inverters": {
-            "stats": {
-                "Vac": 0.0,
-                "Pac": 0.0,
-                "Eac": 0.0,
-                "Eday": 0.0,
-                "Etot": 0.0,
-                "Temp": 0.0,
-            }
-        },
-        "optimizers": {"stats": {"Temp": 0.0}},
-    }
-    for inverter in inverters:
-        state_dict["inverters"]["stats"][inverter] = {
-            "Vac": 0.0,
-            "Pac": 0.0,
-            "Eac": 0.0,
-            "Eday": 0.0,
-            "Etot": 0.0,
-            "Temp": 0.0,
-        }
+    state_dict = zeroed_state(inverters)
     write_state(state_dict, out_file_name)
 else:
     # start with values from the file if it exists
@@ -105,19 +105,7 @@ else:
             state_dict = json.load(state_file)
     except OSError:
         # Without a state file, start from zeroed statistics
-        state_dict = {
-            "inverters": {
-                "stats": {
-                    "Vac": 0.0,
-                    "Pac": 0.0,
-                    "Eac": 0.0,
-                    "Eday": 0.0,
-                    "Etot": 0.0,
-                    "Temp": 0.0,
-                }
-            },
-            "optimizers": {"stats": {"Temp": 0.0}},
-        }
+        state_dict = zeroed_state()
 
 # read the input forever
 with in_file:

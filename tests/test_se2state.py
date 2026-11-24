@@ -99,7 +99,6 @@ def line(
 # --- initializing ------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #19")
 def test_initializing_writes_a_zeroed_state_before_any_input(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
