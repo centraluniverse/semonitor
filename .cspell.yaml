@@ -69,7 +69,6 @@ words:
   - wireshark
   # tools and distribution packaging
   - addopts
-  - applymarker
   - codespell
   - containerfile
   - datetimez
