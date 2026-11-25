@@ -60,6 +60,7 @@ words:
   - powerwall
   - pushback
   - pytestmark
+  - rlist
   - schinagl
   - socat
   - subclassing
@@ -84,6 +85,7 @@ words:
   - refurb
   - testpaths
   - tryceratops
+  - wlist
   - worksteal
   # python modules and functions
   - caplog
@@ -167,6 +169,7 @@ words:
   - lffffffffffff
   - refin
   - refout
+  - xlist
   - xorout
   # class names
   - umasked
