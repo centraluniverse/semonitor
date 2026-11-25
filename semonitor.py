@@ -226,7 +226,9 @@ def process_msg(
     error, and discarded with --strict (see check_frame).
     """
     # parse the message
-    (msg_seq, from_addr, to_addr, function, data) = se.msg.parse_msg(msg)
+    (msg_seq, from_addr, to_addr, function, data) = se.msg.parse_msg(
+        msg, args.repair
+    )
     if function == 0:
         # message could not be processed
         logger.data("Ignoring this message")
@@ -393,7 +395,9 @@ def do_commands(
             master_grant(state, files.data, files.rec, args.slaves[0])
         # wait for the response to the command
         (msg, _eof) = reader.read_msg()
-        (_msg_seq, _from_addr, _to_addr, response, data) = se.msg.parse_msg(msg)
+        (_msg_seq, _from_addr, _to_addr, response, data) = se.msg.parse_msg(
+            msg, args.repair
+        )
         msg_data = se.data.parse_data(response, data)
         # write response to output file
         se.data.write_data(
