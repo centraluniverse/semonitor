@@ -327,7 +327,7 @@ def _configure_logging(args: argparse.Namespace) -> None:
         handler = logging.StreamHandler()
     elif args.logfile == "stdout":
         handler = logging.StreamHandler(stream=sys.stdout)
-    elif args.logfile:
+    else:
         handler = logging.FileHandler(
             args.logfile, mode="a" if args.append else "w"
         )
