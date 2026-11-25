@@ -152,8 +152,6 @@ def load_semonitor():
 def make_mode(**changes):
     mode = {
         "serial_device": False,
-        "serial_type": None,
-        "passive_mode": True,
         "master_mode": False,
         "following": False,
     }
@@ -189,12 +187,12 @@ def make_files(sm=None):
     )
 
 
-PASSIVE_MODE = make_mode()
-# RS485 without taking part: the messages are not read like those of RS232.
-LISTEN_MODE = make_mode(serial_device=True, serial_type="4", passive_mode=False)
-MASTER_MODE = make_mode(
-    serial_device=True, serial_type="4", passive_mode=False, master_mode=True
-)
+# a file or stdin, read to its end on the main thread
+FILE_MODE = make_mode()
+# a serial device without taking part: it only listens, RS232 or RS485 alike.
+# Not following: the tests that use it read to a fixed end of the data.
+LISTEN_MODE = make_mode(serial_device=True)
+MASTER_MODE = make_mode(serial_device=True, master_mode=True, following=True)
 COMMAND_MODE = LISTEN_MODE
 
 
@@ -346,7 +344,7 @@ def process(sm, msg, files, mode=MASTER_MODE, **changes):
     )
 
 
-def read(sm, files, mode=PASSIVE_MODE, **changes):
+def read(sm, files, mode=FILE_MODE, **changes):
     args = make_args(**changes)
     sm.read_data(
         args,
@@ -486,7 +484,7 @@ def test_message_without_function_is_ignored(sm, files, caplog, msg):
 def test_performance_data_is_written_as_json(
     sm, files, golden, recording, req, _reply
 ):
-    process(sm, req, files, PASSIVE_MODE)
+    process(sm, req, files, FILE_MODE)
 
     assert files.out.getvalue() == first_json_line(golden, recording)
 
@@ -496,7 +494,7 @@ def test_performance_data_is_written_as_json(
     cases("no-performance-data", first_exchanges(POST_DATA, carries_no_data)),
 )
 def test_no_performance_data_means_nothing_is_written(sm, files, req, _reply):
-    process(sm, req, files, PASSIVE_MODE)
+    process(sm, req, files, FILE_MODE)
 
     assert not files.out.getvalue()
 
@@ -711,8 +709,8 @@ def test_master_grant_ack_with_data_releases_the_bus(sm, files):
     + cases("encryption-key", first_exchanges(ENCRYPTION_KEY))
     + cases("master-grant-ack", first_exchanges(GRANT_ACK)),
 )
-def test_passive_mode_never_replies(sm, files, req, _reply):
-    process(sm, req, files, PASSIVE_MODE)
+def test_file_mode_never_replies(sm, files, req, _reply):
+    process(sm, req, files, FILE_MODE)
 
     assert not files.line.written
     assert not files.rec.getvalue()
@@ -991,7 +989,7 @@ def test_without_strict_a_frame_out_of_range_is_acked(sm, files):
 
 
 @pytest.mark.parametrize(
-    "mode", [PASSIVE_MODE, LISTEN_MODE], ids=["passive", "not-master"]
+    "mode", [FILE_MODE, LISTEN_MODE], ids=["file", "not-master"]
 )
 def test_only_the_master_nacks(sm, files, caplog, mode):
     msg = inverter_post({18: 6.9513e34})
@@ -1112,9 +1110,9 @@ def run_line(sm, caplog, data, mode):
 
 
 @pytest.mark.parametrize(
-    "mode", [PASSIVE_MODE, LISTEN_MODE], ids=["passive", "not-passive"]
+    "mode", [FILE_MODE, LISTEN_MODE], ids=["file", "serial-listen"]
 )
-def test_first_partial_message_is_skipped_in_passive_mode(
+def test_a_partial_message_before_the_first_magic_number_is_discarded(
     sm, caplog, golden, sample, mode
 ):
     rec = golden("rec", sample).read_bytes()
@@ -1125,11 +1123,11 @@ def test_first_partial_message_is_skipped_in_passive_mode(
 
     assert plain.out.getvalue() == golden("json", sample).read_bytes()
     assert cut.out.getvalue() == plain.out.getvalue()
-    # A bus that is only listened to is not joined halfway: the partial
-    # message is read, and found to be nothing. Passive reading skips it. A
-    # recording that starts mid-message joins the partial to its first bytes.
-    joined = not rec.startswith(MAGIC)
-    assert cut_ignored - plain_ignored == (mode == LISTEN_MODE and not joined)
+    # The partial message is no frame, as it has no magic number in front of
+    # it. It is discarded before the first magic number, in every mode, and
+    # is not handed on as a message to be ignored.
+    assert cut_ignored == plain_ignored
+    assert "Discarding" in caplog.text
     assert not cut.line.written
     assert not sm.thread_lock.locked()
 
@@ -1140,7 +1138,7 @@ def test_every_frame_that_is_not_whole_is_rejected_with_a_reason(
     rec = golden("rec", sample).read_bytes()
     files.line = FakeLine(rec)
     with caplog.at_level(logging.ERROR, logger="se.msg"):
-        read(sm, files, PASSIVE_MODE)
+        read(sm, files, FILE_MODE)
 
     assert files.out.getvalue() == golden("json", sample).read_bytes()
     frames = rec.split(MAGIC)[1:-1]
@@ -1156,7 +1154,7 @@ def test_every_frame_that_is_not_whole_is_rejected_with_a_reason(
 @pytest.mark.parametrize(
     ("stream", "logged"),
     [
-        pytest.param(b"", False, id="empty"),
+        pytest.param(b"", True, id="empty"),
         pytest.param(b"x" + MAGIC + b"y", True, id="data"),
     ],
 )
@@ -1173,11 +1171,15 @@ def test_end_of_file_ends_the_reading(sm, files, caplog, stream, logged):
 def test_messages_of_zeros_or_nothing_are_ignored(
     sm, files, monkeypatch, sample
 ):
+    # A frame of zeros is never read whole, so the reader is given them
     seen = []
     monkeypatch.setattr(sm, "process_msg", lambda msg, *_rest: seen.append(msg))
     good, _ = recorded_exchange(sample, POST_DATA, carries_data)
-    files.line = FakeLine(
-        b"x" + MAGIC + MAGIC + bytes(8) + MAGIC + good + MAGIC + b"\x00\x01"
+    replies = iter(
+        [(b"", False), (bytes(8), False), (good, False), (b"\x00\x01", True)]
+    )
+    monkeypatch.setattr(
+        sm.se.msg.MsgReader, "read_msg", lambda *_args: next(replies)
     )
 
     read(sm, files)
@@ -1353,7 +1355,7 @@ def command_run(sm, files, monkeypatch, command_recording):
     monkeypatch.setattr(sm, "time", fake_time(sleep=sleeps.append))
     (_, ack) = recorded_exchange(command_recording, POST_DATA)
     (_, time_reply) = recorded_exchange(command_recording, GET_GMT)
-    files.line = FakeLine(ack + MAGIC + time_reply + MAGIC)
+    files.line = FakeLine(MAGIC + ack + MAGIC + time_reply + MAGIC)
     return SimpleNamespace(sleeps=sleeps, time_reply=time_reply)
 
 
@@ -1578,7 +1580,7 @@ def test_file_is_read_and_the_json_goes_to_a_file(
     assert Path("out.json").read_bytes() == golden("json", sample).read_bytes()
 
 
-def test_serial_device_is_only_listened_to_in_passive_mode(
+def test_rs485_device_without_master_is_read_by_a_thread(
     run_semonitor, golden, monkeypatch, sample
 ):
     line = FakeSerialLine(golden("rec", sample).read_bytes(), DEVICE)
@@ -1621,19 +1623,8 @@ def test_serial_device_output_is_appended_with_option_a(
 
 
 def test_rs232_device_is_read_by_a_thread_while_the_program_waits(
-    request, run_semonitor, golden, monkeypatch, sample
+    run_semonitor, golden, monkeypatch, sample
 ):
-    if sample == "7f104920":
-        # the recording starts with text, and RS232 does not resync (Issue #75)
-        request.applymarker(
-            pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "Issue #75: recording starts with 197 bytes of text (old "
-                    "network mode); the RS232 header read does not resync"
-                ),
-            )
-        )
     line = FakeSerialLine(golden("rec", sample).read_bytes(), DEVICE)
     install_serial(monkeypatch, line)
     threads = patch_threads(monkeypatch)
@@ -1658,7 +1649,7 @@ def test_command_mode_sends_the_commands_and_writes_the_responses(
     run_semonitor, monkeypatch, sample
 ):
     (_, ack) = recorded_exchange(sample, POST_DATA)
-    line = FakeSerialLine(ack + MAGIC, DEVICE)
+    line = FakeSerialLine(MAGIC + ack + MAGIC, DEVICE)
     install_serial(monkeypatch, line)
     delays = []
     monkeypatch.setattr(time, "sleep", delays.append)
@@ -1686,7 +1677,7 @@ def test_command_mode_as_master_grants_the_bus_after_each_command(
     run_semonitor, monkeypatch, sample
 ):
     (_, ack) = recorded_exchange(sample, POST_DATA)
-    line = FakeSerialLine(ack + MAGIC, DEVICE)
+    line = FakeSerialLine(MAGIC + ack + MAGIC, DEVICE)
     install_serial(monkeypatch, line)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     timers = []

@@ -1,5 +1,6 @@
 import io
 import logging
+import os
 import struct
 import time
 import types
@@ -51,12 +52,10 @@ def inverse_mismatch(msg):
     )
 
 
-def run_mode(*, passive, serial_type=None, following=False):
+def run_mode(*, following=False):
     return se.env.RunMode(
-        serial_device=True,
-        serial_type=serial_type,
-        passive_mode=passive,
-        master_mode=not passive,
+        serial_device=False,
+        master_mode=False,
         following=following,
     )
 
@@ -78,27 +77,52 @@ def log_all(caplog, level=RAW_LEVEL):
     caplog.set_level(level, logger="se.msg")
 
 
-def read_all(infile, recfile, mode):
+class SerialFake:
+    """A serial port that reports the bytes waiting, as pyserial does."""
+
+    name = "<serial>"
+
+    def __init__(self, data):
+        self.data = data
+        self.asked = []
+
+    @property
+    def in_waiting(self):
+        return len(self.data)
+
+    def read(self, length):
+        self.asked.append(length)
+        (head, self.data) = (self.data[:length], self.data[length:])
+        return head
+
+
+def read_all(reader):
+    """Read the messages to the end of the input, as the caller does."""
     results = []
-    eof = False
-    while not eof:
-        result = se.msg.read_msg(infile, recfile, mode, {})
+    while True:
+        result = reader.read_msg()
         results.append(result)
-        eof = result[1]
-    return results
+        if result[1]:
+            return results
+
+
+def new_reader(infile, recfile=None, *, state=None, following=False):
+    if state is None:
+        state = {}
+    return se.msg.MsgReader(
+        infile, recfile, run_mode(following=following), state
+    )
 
 
 MAGIC = se.msg.magic
 GOOD = frame(1, b"\x01\x02\x03")
 EMPTY = frame(2)
 
-SCANNING_MODES = [
-    pytest.param(run_mode(passive=True), id="passive"),
-    pytest.param(run_mode(passive=False, serial_type="4"), id="rs485-active"),
-    pytest.param(run_mode(passive=True, serial_type="4"), id="rs485-passive"),
-]
-HEADER_MODES = [
-    pytest.param(run_mode(passive=False, serial_type="2"), id="active-rs232"),
+# the inputs the reader is read from: a file, and a serial port that reports
+# the bytes waiting, so both ways of reading a chunk are used
+SOURCES = [
+    pytest.param(make_file, id="file"),
+    pytest.param(SerialFake, id="serial"),
 ]
 
 
@@ -293,116 +317,344 @@ def test_checksum_error_reports_the_calculated_sum_as_expected(caplog):
 # --- reading messages --------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", SCANNING_MODES)
-def test_read_msg_scans_for_the_magic_number(mode):
-    infile = make_file(MAGIC + GOOD + MAGIC + EMPTY)
-    state = {}
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_reads_each_frame_after_a_magic_number(source):
+    reader = new_reader(source(MAGIC + GOOD + MAGIC + EMPTY))
 
-    results = [se.msg.read_msg(infile, None, mode, state) for _ in range(4)]
-
-    # The first magic number has nothing in front of it, and the last message
-    # is ended by the end of the file.
-    assert results == [(b"", False), (GOOD, False), (EMPTY, True), (b"", True)]
+    # the second frame follows the first in its telegram, the magic number of
+    # the next telegram is found, and the end of the input ends the reading
+    assert read_all(reader) == [(GOOD, False), (EMPTY, False), (b"", True)]
 
 
-@pytest.mark.parametrize("mode", SCANNING_MODES)
-def test_read_msg_keeps_garbage_in_front_of_a_message(mode):
-    infile = make_file(b"junk" + MAGIC + GOOD)
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_discards_the_bytes_before_the_first_magic_number(
+    caplog, source
+):
+    log_all(caplog, DATA_LEVEL)
+    reader = new_reader(source(b"junk" + MAGIC + GOOD))
 
-    assert se.msg.read_msg(infile, None, mode, {}) == (b"junk", False)
-    assert se.msg.read_msg(infile, None, mode, {}) == (GOOD, True)
+    assert read_all(reader) == [(GOOD, False), (b"", True)]
 
-
-@pytest.mark.parametrize("mode", SCANNING_MODES)
-def test_read_msg_without_any_magic_number_returns_the_rest(mode):
-    assert se.msg.read_msg(make_file(b"abc"), None, mode, {}) == (b"abc", True)
-
-
-@pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_uses_the_length_in_the_header(mode):
-    infile = make_file(MAGIC + GOOD + MAGIC + EMPTY)
-    state = {}
-
-    results = [se.msg.read_msg(infile, None, mode, state) for _ in range(3)]
-
-    assert results == [(GOOD, False), (EMPTY, False), (b"", True)]
+    assert "Discarding 4 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
 
 
-@pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_leaves_the_bytes_after_a_message_unread(mode):
-    infile = make_file(MAGIC + GOOD + b"rest")
-
-    assert se.msg.read_msg(infile, None, mode, {}) == (GOOD, False)
-    assert infile.read() == b"rest"
-
-
-@pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_returns_what_is_left_of_a_truncated_message(mode):
-    infile = make_file(MAGIC + GOOD[:-3])
-
-    assert se.msg.read_msg(infile, None, mode, {}) == (GOOD[:-3], False)
-    assert se.msg.read_msg(infile, None, mode, {}) == (b"", True)
+# Two acknowledgments as the inverter sends them, one after the other with
+# no magic number between them (from a recording, 20220725.rec).
+ACK_PAIR = bytes.fromhex(
+    "0000ffff6705feffffffba4c12738000b5610000ffff680bba4c1273feffffff9a0321f5"
+)
+ACK_FIRST, ACK_SECOND = ACK_PAIR[:18], ACK_PAIR[18:]
 
 
-@pytest.mark.parametrize("mode", HEADER_MODES)
-def test_read_msg_reports_the_end_of_a_file_inside_the_header(mode):
-    infile = make_file(MAGIC + GOOD[:6])
+# A frame from a recording (20220725.rec) with 224 bytes of data, of which
+# the magic number is part of the data.
+MAGIC_IN_DATA = bytes.fromhex(
+    "e0001fff7303ba4c1273feffffff00050003ba4c12731c0018813b6376000000b34b"
+    "0000ffffa0b12a000000ba4c0000000000001000ba4c9273b40018813b63904f0000"
+    "00000000e06ae7410000ffff00000000cdbb68430000000030074842ffff7fffffff"
+    "7fffffff7fffffff7fff0844c24ba96b873fc8601234ffff7fff0100000012345679"
+    "dc1e9d3bf83f293fffff7fffffff7fff0000000000000000ba4c12730000807f0000"
+    "807f7d4dcbf010888401000000009bb1ba4c6a4bc04cb69503060000000001001088"
+    "84010000000000000000000000000000000000000000000000000100000000000000"
+    "0000ea5e"
+)
 
-    assert se.msg.read_msg(infile, None, mode, {}) == (b"", True)
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_keeps_a_frame_whose_data_has_the_magic_number(source):
+    reader = new_reader(source(MAGIC + MAGIC_IN_DATA + MAGIC + EMPTY))
+
+    # the frame is delimited by its length, not by the magic number in its data
+    assert read_all(reader) == [
+        (MAGIC_IN_DATA, False),
+        (EMPTY, False),
+        (b"", True),
+    ]
 
 
-@pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
-def test_read_msg_records_everything_it_reads(mode):
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_discards_the_bytes_after_a_frame_that_are_not_a_frame(
+    caplog, source
+):
+    log_all(caplog, DATA_LEVEL)
+    junk = b"\x55\xaa\x01"
+    reader = new_reader(source(MAGIC + MAGIC_IN_DATA + junk + MAGIC + EMPTY))
+
+    assert read_all(reader) == [
+        (MAGIC_IN_DATA, False),
+        (EMPTY, False),
+        (b"", True),
+    ]
+    assert "Discarding 3 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_returns_the_frame_that_follows_without_a_magic_number(
+    source,
+):
+    reader = new_reader(source(MAGIC + ACK_PAIR + MAGIC + EMPTY))
+
+    assert read_all(reader) == [
+        (ACK_FIRST, False),
+        (ACK_SECOND, False),
+        (EMPTY, False),
+        (b"", True),
+    ]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_keeps_the_bytes_after_a_message_that_are_not_a_frame(
+    caplog, source
+):
+    log_all(caplog, DATA_LEVEL)
+    reader = new_reader(source(MAGIC + GOOD + b"\xaa\xbb"))
+
+    assert read_all(reader) == [(GOOD, False), (b"", True)]
+
+    # the bytes are not a frame: they are discarded
+    assert "Discarding 2 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+    # and validate_msg discards the extra bytes of a frame that has them
+    assert se.msg.parse_msg(GOOD + b"\xaa\xbb") == (
+        1,
+        SRC,
+        DST,
+        FUNCTION,
+        b"\x01\x02\x03",
+    )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_without_any_magic_number_returns_nothing(caplog, source):
+    log_all(caplog, DATA_LEVEL)
+
+    assert read_all(new_reader(source(b"abc"))) == [(b"", True)]
+
+    assert "Discarding 3 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_uses_the_length_in_the_header(source):
+    reader = new_reader(source(MAGIC + GOOD + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(GOOD, False), (EMPTY, False), (b"", True)]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_returns_what_is_left_of_a_truncated_message(source):
+    reader = new_reader(source(MAGIC + GOOD[:-3]))
+
+    assert read_all(reader) == [(GOOD[:-3], False), (b"", True)]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_rejects_a_bad_inverse_length(caplog, source):
+    log_all(caplog, logging.ERROR)
+    damaged = corrupt(GOOD, 2, 0x01)
+    reader = new_reader(source(MAGIC + damaged + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(b"", False), (EMPTY, False), (b"", True)]
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged == inverse_mismatch(damaged)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_resyncs_on_the_magic_number_after_a_damaged_frame(source):
+    # the damaged header is rejected, and the rest of its frame is skipped
+    reader = new_reader(source(MAGIC + corrupt(GOOD, 2, 0x01) + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(b"", False), (EMPTY, False), (b"", True)]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_finds_the_frame_after_a_frame_that_lost_a_byte(source):
+    # the length of the damaged frame is still read, so its end is taken from
+    # the length, and the magic number of the next frame is found after it
+    reader = new_reader(source(MAGIC + GOOD[:17] + GOOD[18:] + MAGIC + EMPTY))
+
+    results = read_all(reader)
+
+    assert EMPTY in [msg for msg, _ in results]
+
+
+@pytest.mark.parametrize("cut", [1, 3, 5])
+def test_a_fragment_before_a_magic_number_loses_no_frame(caplog, cut):
+    # the header read swallows the magic number after the fragment, so the
+    # header is pushed back, and the magic number is found again
+    log_all(caplog, logging.ERROR)
+    reader = new_reader(make_file(MAGIC + GOOD[:cut] + MAGIC + EMPTY))
+
+    results = read_all(reader)
+
+    assert EMPTY in [msg for msg, _ in results]
+    # a data stream error, not a program error: logged at DATA, not an error
+    assert not messages(caplog, logging.ERROR)
+
+
+@pytest.mark.parametrize("cut", [1, 3, 5])
+def test_a_fragment_before_a_magic_number_is_logged_as_data(caplog, cut):
+    log_all(caplog, DATA_LEVEL)
+    reader = new_reader(make_file(MAGIC + GOOD[:cut] + MAGIC + EMPTY))
+
+    read_all(reader)
+
+    assert f"Discarding {cut} bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_does_not_take_a_frame_without_the_magic_number(source):
+    reader = new_reader(source(corrupt(MAGIC, 0, 0x01) + GOOD + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(EMPTY, False), (b"", True)]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_skips_a_repeated_magic_number_silently(caplog, source):
+    log_all(caplog, DATA_LEVEL)
+    reader = new_reader(source(MAGIC + MAGIC + GOOD + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(GOOD, False), (EMPTY, False), (b"", True)]
+    # a repeated magic number is no data, and it is in every telegram
+    assert not messages(caplog, DATA_LEVEL)
+
+
+# frames from a recording of an inverter, 20230621.rec: the first is preceded
+# by a doubled magic number, the second follows the first without one
+REAL_FIRST = bytes.fromhex("0000ffff5e01feffffffba4c127380009532")
+REAL_SECOND = bytes.fromhex("0000ffff0200ba4c1273feffffff9a031bf7")
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_takes_the_frames_of_a_doubled_magic_number(source):
+    reader = new_reader(source(MAGIC + MAGIC + REAL_FIRST + REAL_SECOND))
+
+    assert read_all(reader) == [
+        (REAL_FIRST, False),
+        (REAL_SECOND, False),
+        (b"", True),
+    ]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_pushes_back_the_bytes_after_a_frame_that_are_not_a_frame(
+    source,
+):
+    reader = new_reader(source(MAGIC + GOOD + bytes(20) + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(GOOD, False), (EMPTY, False), (b"", True)]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_a_rejected_first_frame_is_an_empty_message_once_then_the_next(source):
+    # the empty message lets a caller that waits for a response go on, once
+    reader = new_reader(source(MAGIC + corrupt(GOOD, 2, 0x01) + MAGIC + EMPTY))
+
+    assert reader.read_msg() == (b"", False)
+    assert reader.read_msg() == (EMPTY, False)
+    assert reader.read_msg() == (b"", True)
+
+
+def test_read_msg_on_a_pipe_reads_the_telegram_and_then_the_end():
+    read_fd, write_fd = os.pipe()
+    infile = os.fdopen(read_fd, "rb", buffering=0)
+    try:
+        os.write(write_fd, MAGIC + REAL_FIRST + REAL_SECOND)
+        os.close(write_fd)
+        write_fd = None
+        results = read_all(new_reader(infile))
+    finally:
+        infile.close()
+        if write_fd is not None:
+            os.close(write_fd)
+
+    assert results == [(REAL_FIRST, False), (REAL_SECOND, False), (b"", True)]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_pushes_back_a_frame_with_a_bad_checksum_after_a_frame(
+    caplog, source
+):
+    log_all(caplog, DATA_LEVEL)
+    # a bad checksum, so the frame is pushed back
+    broken = corrupt(GOOD, -1, 0x03)
+    reader = new_reader(source(MAGIC + GOOD + broken + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(GOOD, False), (EMPTY, False), (b"", True)]
+    assert "Discarding 21 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_reads_the_bytes_pushed_back_before_a_following_frame(source):
+    # A damaged frame whose data holds a frame. The bytes after that frame in
+    # the data are pushed back, and a frame may follow them without a magic.
+    inner = MAGIC + GOOD + b"\x00" * 4
+    damaged = corrupt(frame(1, inner), -1, 0x03)
+    reader = new_reader(source(MAGIC + damaged + MAGIC + EMPTY))
+
+    assert read_all(reader) == [
+        (damaged, False),
+        (GOOD, False),
+        (EMPTY, False),
+        (b"", True),
+    ]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_reports_the_end_of_a_file_inside_the_header(caplog, source):
+    log_all(caplog, DATA_LEVEL)
+    reader = new_reader(source(MAGIC + GOOD[:6]))
+
+    assert read_all(reader) == [(b"", True)]
+
+    assert "Discarding 6 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_records_everything_it_reads(source):
     stream = MAGIC + GOOD + MAGIC + EMPTY
-    infile = make_file(stream)
     recfile = io.BytesIO()
 
-    read_all(infile, recfile, mode)
+    read_all(new_reader(source(stream), recfile))
 
     assert recfile.getvalue() == stream
 
 
-@pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
-def test_read_msg_counts_the_messages_it_reads(mode):
-    infile = make_file(MAGIC + GOOD)
+def test_read_msg_counts_the_messages_it_reads():
+    reader = new_reader(make_file(MAGIC + GOOD))
     before = se.msg.MsgSeq.data_in
 
-    se.msg.read_msg(infile, None, mode, {})
-    se.msg.read_msg(infile, None, mode, {})
+    reader.read_msg()
+    reader.read_msg()
 
     assert se.msg.MsgSeq.data_in == before + 2
 
 
-@pytest.mark.parametrize(
-    ("mode", "last_byte", "length"),
-    [
-        pytest.param(SCANNING_MODES[0].values[0], "79", 1, id="scanning"),
-        pytest.param(
-            HEADER_MODES[0].values[0], f"{GOOD[-1]:02x}", 5, id="header"
-        ),
-    ],
-)
-def test_read_msg_keeps_track_of_its_state(mode, last_byte, length):
+def test_read_msg_keeps_track_of_its_state():
     state = {}
 
-    se.msg.read_msg(make_file(MAGIC + GOOD), None, mode, state)
+    read_all(new_reader(make_file(MAGIC + GOOD), state=state))
 
-    assert state["passiveMode"][1] is mode.passive_mode
-    assert state["serialType"][1] == mode.serial_type
-    assert state["readLength"][1] == length
-    assert state["lastByteRead"][1] == last_byte
+    assert state["lastByteRead"][1] == f"{GOOD[-1]:02x}"
 
 
-@pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
-def test_read_msg_logs_the_message_but_not_empty_ones(caplog, mode):
+def test_read_msg_logs_the_message_but_not_empty_ones(caplog):
     log_all(caplog)
-    infile = make_file(MAGIC + GOOD)
+    reader = new_reader(make_file(MAGIC + GOOD))
 
-    se.msg.read_msg(infile, None, mode, {})  # zero length for scanning
-    if mode.passive_mode or mode.serial_type == "4":
-        assert not caplog.records
-        se.msg.read_msg(infile, None, mode, {})
-
+    reader.read_msg()
     seq = se.msg.MsgSeq.data_in
     length = len(MAGIC + GOOD)
     assert messages(caplog, logging.DEBUG) == [
@@ -412,171 +664,286 @@ def test_read_msg_logs_the_message_but_not_empty_ones(caplog, mode):
         se.logutils.format_data(MAGIC + GOOD)
     )
 
+    caplog.clear()
+    assert reader.read_msg() == (b"", True)
+    assert not messages(caplog, logging.DEBUG)
+
+
+# --- the framer, without files -----------------------------------------------
+
+
+def feed_in_pieces(stream, size):
+    """Return the frames of the stream, fed size bytes at a time."""
+    framer = se.msg.Framer()
+    frames = []
+    for start in range(0, len(stream), size):
+        framer.feed(stream[start : start + size])
+        while (frame_read := framer.next_frame()) is not None:
+            frames.append(frame_read)
+    while (frame_read := framer.next_frame(eof=True)) is not None:
+        frames.append(frame_read)
+    return frames
+
+
+LOST_BYTE = GOOD[:17] + GOOD[18:] + MAGIC[:1]
+FRAMER_STREAMS = [
+    pytest.param(
+        MAGIC + GOOD + EMPTY + MAGIC + frame(3, b"\x09"),
+        [GOOD, EMPTY, frame(3, b"\x09")],
+        id="clean-telegram",
+    ),
+    pytest.param(
+        MAGIC + MAGIC_IN_DATA + MAGIC + EMPTY,
+        [MAGIC_IN_DATA, EMPTY],
+        id="magic-in-data",
+    ),
+    pytest.param(
+        MAGIC + ACK_PAIR + MAGIC + EMPTY,
+        [ACK_FIRST, ACK_SECOND, EMPTY],
+        id="frame-without-magic",
+    ),
+    pytest.param(b"junk" + MAGIC + GOOD, [GOOD], id="junk-before-magic"),
+    pytest.param(
+        MAGIC + MAGIC + GOOD + MAGIC + EMPTY,
+        [GOOD, EMPTY],
+        id="repeated-magic",
+    ),
+    pytest.param(
+        MAGIC + GOOD[:17] + GOOD[18:] + MAGIC + EMPTY,
+        [LOST_BYTE, EMPTY],
+        id="lost-byte",
+    ),
+    pytest.param(
+        MAGIC + corrupt(GOOD, -1, 0x03) + MAGIC + GOOD,
+        [corrupt(GOOD, -1, 0x03), GOOD],
+        id="bad-checksum",
+    ),
+    pytest.param(
+        MAGIC + corrupt(GOOD, 0, 0x01) + MAGIC + EMPTY,
+        [b"", EMPTY],
+        id="damaged-length",
+    ),
+    pytest.param(
+        MAGIC + GOOD + corrupt(GOOD, 0, 0x01) + MAGIC + EMPTY,
+        [GOOD, EMPTY],
+        id="damaged-length-after-a-frame",
+    ),
+    pytest.param(
+        MAGIC + GOOD[:-3],
+        [GOOD[:-3]],
+        id="truncated-first-frame",
+    ),
+    pytest.param(
+        MAGIC + GOOD + GOOD[:-3],
+        [GOOD],
+        id="truncated-last-frame",
+    ),
+]
+
+
+@pytest.mark.parametrize(("stream", "expected"), FRAMER_STREAMS)
+def test_the_framer_gives_the_same_frames_however_the_bytes_arrive(
+    caplog, stream, expected
+):
+    log_all(caplog, DATA_LEVEL)
+    runs = []
+    for size in (len(stream), 1, 7):
+        caplog.clear()
+        frames = feed_in_pieces(stream, size)
+        runs.append((frames, messages(caplog, DATA_LEVEL)))
+
+    whole, *pieces = runs
+    assert whole[0] == expected
+    assert pieces == [whole, whole]
+
+
+def test_at_the_end_of_the_input_what_is_left_is_discarded_once(caplog):
+    log_all(caplog, DATA_LEVEL)
+    framer = se.msg.Framer()
+    framer.feed(b"junk")
+
+    assert framer.next_frame(eof=True) is None
+    assert framer.next_frame(eof=True) is None
+
+    assert messages(caplog, DATA_LEVEL) == [
+        "Discarding 4 bytes before the magic number",
+        *se.logutils.format_data(b"junk"),
+    ]
+
+
+def test_a_long_run_of_junk_gives_the_same_frames_fed_at_once_or_a_byte_at_a_time(
+    caplog,
+):
+    log_all(caplog, DATA_LEVEL)
+    stream = bytes(5000) + MAGIC + GOOD + MAGIC + EMPTY
+
+    caplog.clear()
+    whole = feed_in_pieces(stream, len(stream))
+    whole_log = messages(caplog, DATA_LEVEL)
+    caplog.clear()
+    one_at_a_time = feed_in_pieces(stream, 1)
+
+    assert whole == [GOOD, EMPTY]
+    assert one_at_a_time == whole
+    assert messages(caplog, DATA_LEVEL) == whole_log
+    assert whole_log[0] == "Discarding 5000 bytes before the magic number"
+
+
+def test_junk_without_a_magic_number_is_not_kept(monkeypatch, caplog):
+    monkeypatch.setattr(se.msg, "JUNK_BLOCK", 64)
+    log_all(caplog, DATA_LEVEL)
+    framer = se.msg.Framer()
+
+    for _ in range(100):
+        framer.feed(bytes(50))
+        assert framer.next_frame() is None
+
+    # all but the last block, and a cut off magic number, is discarded already
+    discards = [m for m in messages(caplog, DATA_LEVEL) if "Discarding" in m]
+    assert discards == ["Discarding 64 bytes before the magic number"] * (
+        (100 * 50 - se.msg.MAGIC_LEN + 1) // 64
+    )
+
+
+def test_junk_longer_than_a_block_is_discarded_in_blocks(monkeypatch, caplog):
+    monkeypatch.setattr(se.msg, "JUNK_BLOCK", 64)
+    log_all(caplog, DATA_LEVEL)
+    stream = bytes(150) + MAGIC + GOOD
+
+    caplog.clear()
+    whole = feed_in_pieces(stream, len(stream))
+    whole_log = messages(caplog, DATA_LEVEL)
+    caplog.clear()
+    one_at_a_time = feed_in_pieces(stream, 1)
+
+    assert whole == [GOOD]
+    assert one_at_a_time == whole
+    assert messages(caplog, DATA_LEVEL) == whole_log
+    assert [line for line in whole_log if line.startswith("Discarding")] == [
+        "Discarding 64 bytes before the magic number",
+        "Discarding 64 bytes before the magic number",
+        "Discarding 22 bytes before the magic number",
+    ]
+
 
 # --- reading recordings ------------------------------------------------------
 
 
-def test_read_msg_splits_a_recording_at_the_magic_numbers(golden, sample):
+def test_a_recording_is_read_whole_and_each_byte_is_recorded(golden, sample):
     data = golden("rec", sample).read_bytes()
     recfile = io.BytesIO()
 
-    results = read_all(
-        make_file(data), recfile, run_mode(passive=True, serial_type="4")
-    )
+    results = read_all(new_reader(make_file(data), recfile))
 
-    msgs, eofs = zip(*results, strict=True)
-    assert list(msgs) == data.split(MAGIC)
-    assert list(eofs) == ([False] * (len(results) - 1)) + [True]
+    # every byte read is recorded, and each frame is whole, or it is rejected
     assert recfile.getvalue() == data
+    assert results[-1] == (b"", True)
+    frames = [msg for msg, _ in results if msg]
+    assert frames
+    assert all(is_whole(msg) for msg in frames if validate_ok(msg))
+
+
+def validate_ok(msg):
+    return se.msg.validate_msg(msg) != NOTHING
 
 
 def test_recorded_messages_are_accepted_only_when_whole(golden, sample):
     data = golden("rec", sample).read_bytes()
-    results = read_all(make_file(data), None, run_mode(passive=True))
+    results = read_all(new_reader(make_file(data)))
 
     # The recording starts with a magic number, and the prefix may end inside
     # the last message.
-    whole = [result[0] for result in results[1:-1]]
+    whole = [result[0] for result in results[:-1] if result[0]]
 
     assert whole
     for msg in whole:
         assert (se.msg.validate_msg(msg) != NOTHING) == is_whole(msg)
 
 
-# --- reading bytes -----------------------------------------------------------
-
-
-def test_read_bytes_reads_and_records(caplog):
-    infile = make_file(b"abcdef")
-    recfile = io.BytesIO()
-    state = {}
-
-    data = se.msg.read_bytes(infile, recfile, 4, run_mode(passive=True), state)
-
-    assert data == b"abcd"
-    assert recfile.getvalue() == b"abcd"
-    assert infile.read() == b"ef"
-    assert state["readLength"][1] == 4
-    assert state["lastByteRead"][1] == "64"
-    assert not caplog.records
-
-
-def test_read_bytes_works_without_a_record_file():
-    infile = make_file(b"\x0a\xff")
-
-    data = se.msg.read_bytes(infile, None, 2, run_mode(passive=True), {})
-
-    assert data == b"\x0a\xff"
-
-
-def test_read_bytes_returns_bytes_for_any_buffer():
-    infile = types.SimpleNamespace(read=lambda _size: bytearray(b"xy"))
-
-    data = se.msg.read_bytes(infile, None, 2, run_mode(passive=True), {})
-
-    assert data == b"xy"
-    assert type(data) is bytes
+# --- reading the input -------------------------------------------------------
 
 
 @pytest.mark.parametrize("record", [True, False])
-def test_read_bytes_treats_the_end_of_file_as_empty(caplog, record):
+def test_read_msg_treats_the_end_of_file_as_empty(caplog, record):
     caplog.set_level(logging.INFO, logger="se.msg")
     recfile = io.BytesIO() if record else None
 
-    data = se.msg.read_bytes(
-        make_file(), recfile, 3, run_mode(passive=True), {}
-    )
+    assert read_all(new_reader(make_file(), recfile)) == [(b"", True)]
 
-    assert data == b""
     assert not messages(caplog, logging.INFO)
     if record:
         assert recfile.getvalue() == b""
 
 
-def test_read_bytes_keeps_the_last_byte_read_at_the_end_of_file():
+def test_read_msg_keeps_the_last_byte_read_at_the_end_of_file():
     state = {}
-    infile = make_file(b"\x12\x34")
 
-    se.msg.read_bytes(infile, None, 2, run_mode(passive=True), state)
-    data = se.msg.read_bytes(infile, None, 2, run_mode(passive=True), state)
+    read_all(new_reader(make_file(b"\x12\x34"), state=state))
 
-    assert data == b""
     assert state["lastByteRead"][1] == "34"
 
 
-def test_read_bytes_raises_a_read_error_instead_of_ending_the_data():
+def test_read_msg_records_the_bytes_that_are_not_a_frame_once():
+    state = {}
+    recfile = io.BytesIO()
+
+    read_all(new_reader(make_file(b"abcdef"), recfile, state=state))
+
+    assert recfile.getvalue() == b"abcdef"
+    assert state["lastByteRead"][1] == "66"
+
+
+def test_read_msg_returns_bytes_for_a_buffer_that_is_not_bytes():
+    chunks = [bytearray(MAGIC + GOOD), b""]
+    infile = types.SimpleNamespace(
+        name="<test>", read=lambda _size: chunks.pop(0)
+    )
+
+    (msg, _eof) = new_reader(infile).read_msg()
+
+    assert msg == GOOD
+    assert type(msg) is bytes
+
+
+def test_read_msg_raises_a_read_error_instead_of_ending_the_data():
     def read(_size):
         msg = "disk on fire"
         raise OSError(msg)
 
-    infile = types.SimpleNamespace(read=read)
+    infile = types.SimpleNamespace(name="<test>", read=read)
 
     with pytest.raises(OSError, match="disk on fire"):
-        se.msg.read_bytes(infile, None, 3, run_mode(passive=True), {})
+        new_reader(infile).read_msg()
 
 
-def test_read_bytes_raises_a_failing_record_file_instead_of_ending_the_data():
+def test_read_msg_raises_a_failing_record_file_instead_of_ending_the_data():
     class Failing(io.BytesIO):
         def write(self, _data):
             msg = "no space left"
             raise OSError(msg)
 
     with pytest.raises(OSError, match="no space left"):
-        se.msg.read_bytes(
-            make_file(b"abc"), Failing(), 3, run_mode(passive=True), {}
-        )
+        new_reader(make_file(b"abc"), Failing()).read_msg()
 
 
-def test_read_bytes_waits_for_the_file_to_grow_when_following(monkeypatch):
-    infile = make_file()
-    recfile = io.BytesIO()
-    sleeps = []
-
-    def sleep(seconds):
-        sleeps.append(seconds)
-        if len(sleeps) == 3:  # somebody appends to the file
-            position = infile.tell()
-            infile.write(b"\x01\x02")
-            infile.seek(position)
-
-    monkeypatch.setattr(time, "sleep", sleep)
-    state = {}
-
-    data = se.msg.read_bytes(
-        infile, recfile, 2, run_mode(passive=True, following=True), state
-    )
-
-    assert data == b"\x01\x02"
-    assert sleeps == [se.msg.SLEEP_INTERVAL] * 3
-    assert recfile.getvalue() == b"\x01\x02"
-    assert state["lastByteRead"][1] == "02"
-
-
-def test_read_bytes_does_not_wait_when_following_and_data_is_there(
-    monkeypatch,
-):
+def test_read_msg_does_not_wait_when_following_and_data_is_there(monkeypatch):
     def sleep(_seconds):
         pytest.fail("should not sleep")
 
     monkeypatch.setattr(time, "sleep", sleep)
 
-    data = se.msg.read_bytes(
-        make_file(b"\x05"), None, 1, run_mode(passive=True, following=True), {}
-    )
+    reader = new_reader(make_file(MAGIC + GOOD), following=True)
 
-    assert data == b"\x05"
+    assert reader.read_msg() == (GOOD, False)
 
 
-def test_read_bytes_does_not_wait_when_not_following(monkeypatch):
+def test_read_msg_does_not_wait_when_not_following(monkeypatch):
     def sleep(_seconds):
         pytest.fail("should not sleep")
 
     monkeypatch.setattr(time, "sleep", sleep)
 
-    assert (
-        se.msg.read_bytes(make_file(), None, 1, run_mode(passive=True), {})
-        == b""
-    )
+    assert new_reader(make_file()).read_msg() == (b"", True)
 
 
 # --- sending and recording ---------------------------------------------------
@@ -618,9 +985,7 @@ def test_sent_message_can_be_read_again():
     )
     outfile.seek(0)
 
-    msg, eof = se.msg.read_msg(
-        outfile, None, run_mode(passive=False, serial_type="2"), {}
-    )
+    (msg, eof) = new_reader(outfile).read_msg()
 
     assert not eof
     assert se.msg.parse_msg(msg) == (9, DST, SRC, 0x0080, b"ok")
@@ -641,11 +1006,6 @@ def test_record_msg_without_a_file_does_nothing():
 
 # --- following a growing file ------------------------------------------------
 
-ACTIVE = run_mode(passive=False, serial_type="2")
-ACTIVE_FOLLOWING = run_mode(passive=False, serial_type="2", following=True)
-PASSIVE = run_mode(passive=True)
-PASSIVE_FOLLOWING = run_mode(passive=True, following=True)
-
 
 def append_on_sleep(monkeypatch, infile, data):
     sleeps = []
@@ -665,7 +1025,9 @@ def test_read_msg_waits_for_the_header_when_following(monkeypatch):
     infile = make_file()
     sleeps = append_on_sleep(monkeypatch, infile, MAGIC + GOOD)
 
-    assert se.msg.read_msg(infile, None, ACTIVE_FOLLOWING, {}) == (GOOD, False)
+    reader = new_reader(infile, following=True)
+
+    assert reader.read_msg() == (GOOD, False)
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
@@ -673,47 +1035,55 @@ def test_read_msg_waits_for_the_body_when_following(monkeypatch):
     infile = make_file(MAGIC + GOOD[:16])
     sleeps = append_on_sleep(monkeypatch, infile, GOOD[16:])
 
-    assert se.msg.read_msg(infile, None, ACTIVE_FOLLOWING, {}) == (GOOD, False)
+    reader = new_reader(infile, following=True)
+
+    assert reader.read_msg() == (GOOD, False)
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
-def test_read_msg_waits_for_the_next_byte_when_following_passively(monkeypatch):
+def test_read_msg_waits_for_the_next_frame_after_junk_when_following(
+    monkeypatch,
+):
     infile = make_file(b"abc")
-    sleeps = append_on_sleep(monkeypatch, infile, MAGIC)
+    sleeps = append_on_sleep(monkeypatch, infile, MAGIC + GOOD)
 
-    assert se.msg.read_msg(infile, None, PASSIVE_FOLLOWING, {}) == (
-        b"abc",
-        False,
-    )
+    reader = new_reader(infile, following=True)
+
+    assert reader.read_msg() == (GOOD, False)
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
-def test_read_bytes_waits_for_the_length_asked_for_when_following(monkeypatch):
-    infile = make_file()
-    append_on_sleep(monkeypatch, infile, b"\x01\x02\x03")
+def test_read_msg_waits_for_the_next_frame_of_a_telegram_when_following(
+    monkeypatch,
+):
+    infile = make_file(MAGIC + GOOD)
+    sleeps = append_on_sleep(monkeypatch, infile, EMPTY)
 
-    data = se.msg.read_bytes(infile, None, 2, PASSIVE_FOLLOWING, {})
+    reader = new_reader(infile, following=True)
 
-    assert data == b"\x01\x02"
-    assert infile.read() == b"\x03"
+    # the next frame follows the first at once, so it is waited for
+    assert reader.read_msg() == (GOOD, False)
+    assert reader.read_msg() == (EMPTY, False)
+    assert sleeps == [se.msg.SLEEP_INTERVAL]
+
+
+def test_following_a_growing_file_records_each_byte_once(monkeypatch):
+    infile = make_file(MAGIC + GOOD[:16])
+    recfile = io.BytesIO()
+    append_on_sleep(monkeypatch, infile, GOOD[16:])
+
+    reader = new_reader(infile, recfile, following=True)
+
+    assert reader.read_msg() == (GOOD, False)
+    assert recfile.getvalue() == MAGIC + GOOD
 
 
 # --- long messages and short messages ----------------------------------------
 
 
-def test_read_msg_reads_a_body_longer_than_32767_bytes():
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_reads_a_body_longer_than_32767_bytes(source):
     big = frame(5, bytes(0x9000))
-    infile = make_file(MAGIC + big + b"tail")
+    reader = new_reader(source(MAGIC + big + MAGIC + EMPTY))
 
-    assert se.msg.read_msg(infile, None, ACTIVE, {}) == (big, False)
-    assert infile.read() == b"tail"
-
-
-def test_read_msg_logs_a_message_of_one_byte(caplog):
-    log_all(caplog)
-    infile = make_file(b"x" + MAGIC)
-
-    assert se.msg.read_msg(infile, None, PASSIVE, {}) == (b"x", False)
-    assert messages(caplog, logging.DEBUG) == [
-        f"<test> --> message: {se.msg.MsgSeq.data_in} length: {len(MAGIC) + 1}"
-    ]
+    assert read_all(reader) == [(big, False), (EMPTY, False), (b"", True)]

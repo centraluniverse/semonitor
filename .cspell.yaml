@@ -130,7 +130,6 @@ words:
   - defargs
   - derivn
   - devlen
-  - eofs
   - lastwrite
   - lcnt
   - lreport
