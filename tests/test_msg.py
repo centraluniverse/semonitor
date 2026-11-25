@@ -483,7 +483,6 @@ def test_read_msg_resyncs_on_the_magic_number_after_a_damaged_frame(mode):
     assert results == [(b"", False), (EMPTY, False), (b"", True)]
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #61")
 @pytest.mark.parametrize("mode", HEADER_MODES)
 def test_read_msg_finds_the_frame_after_a_frame_that_lost_a_byte(mode):
     # the length of the damaged frame is still read, so its end is taken from
@@ -491,6 +490,17 @@ def test_read_msg_finds_the_frame_after_a_frame_that_lost_a_byte(mode):
     infile = make_file(MAGIC + GOOD[:17] + GOOD[18:] + MAGIC + EMPTY)
 
     results = read_all(infile, None, mode)
+
+    assert EMPTY in [msg for msg, _ in results]
+
+
+@pytest.mark.parametrize("cut", [1, 3, 5])
+def test_a_fragment_before_a_magic_number_loses_no_frame(cut):
+    # the header read swallows the magic number after the fragment, so the
+    # header is pushed back, and the magic number is found again
+    infile = make_file(MAGIC + GOOD[:cut] + MAGIC + EMPTY)
+
+    results = read_all(infile, None, run_mode(passive=False, serial_type="2"))
 
     assert EMPTY in [msg for msg, _ in results]
 
