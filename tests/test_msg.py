@@ -997,6 +997,21 @@ def test_read_msg_finds_the_frame_after_a_frame_that_lost_a_byte(mode):
     assert EMPTY in [msg for msg, _ in results]
 
 
+def test_a_bit_repaired_frame_with_a_magic_in_its_data_keeps_the_next_frame():
+    # one bit wrong in a frame whose data holds a frame: it is explained by
+    # its checksum, so the frame that follows needs no magic number and is
+    # kept, and the frame in the data is not taken from the pushed back bytes
+    inner = frame(7, b"\x0a")
+    damaged = corrupt(frame(1, MAGIC + inner), -1, 0x01)
+    follower = frame(3, b"\x09")
+    infile = make_file(MAGIC + damaged + follower + MAGIC + EMPTY)
+
+    results = read_all(infile, None, run_mode(passive=False, serial_type="2"))
+
+    assert [msg for msg, _ in results[:2]] == [damaged, follower]
+    assert EMPTY in [msg for msg, _ in results]
+
+
 @pytest.mark.parametrize("cut", [1, 3, 5])
 def test_a_fragment_before_a_magic_number_loses_no_frame(cut):
     # the header read swallows the magic number after the fragment, so the
@@ -1096,7 +1111,8 @@ def test_read_msg_takes_a_frame_without_magic_when_it_is_waiting_on_a_pipe():
 
 @pytest.mark.parametrize("mode", HEADER_MODES)
 def test_read_msg_pushes_back_a_frame_with_a_bad_checksum_after_a_frame(mode):
-    broken = corrupt(GOOD, -1, 0x01)
+    # two bits wrong: not explained by one bit, so the frame is pushed back
+    broken = corrupt(GOOD, -1, 0x03)
     infile = make_file(MAGIC + GOOD + broken + MAGIC + EMPTY)
 
     results = [se.msg.read_msg(infile, None, mode, {}) for _ in range(2)]
@@ -1109,7 +1125,7 @@ def test_read_msg_reads_the_bytes_pushed_back_before_a_following_frame(mode):
     # A damaged frame whose data holds a frame. The bytes after that frame in
     # the data are pushed back, and a frame may follow them without a magic.
     inner = MAGIC + GOOD + b"\x00" * 4
-    damaged = corrupt(frame(1, inner), -1, 0x01)
+    damaged = corrupt(frame(1, inner), -1, 0x03)
     infile = make_file(MAGIC + damaged + MAGIC + EMPTY)
 
     results = [se.msg.read_msg(infile, None, mode, {}) for _ in range(3)]
