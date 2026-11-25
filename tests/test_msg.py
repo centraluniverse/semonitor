@@ -8,6 +8,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+import se.commands
+import se.data
+import se.dataparams
 import se.env
 import se.logutils
 import se.msg
@@ -344,7 +347,553 @@ def test_checksum_error_reports_the_calculated_sum_as_expected(
     assert logged == f"Checksum error. {sums}"
 
 
+# --- repairing the checksum --------------------------------------------------
+
+# the checksum repairs, the data level is tested on its own
+CRC_ONLY = ("crc",)
+
+
+# Frames of no data from a recording, whose checksum has one bit wrong. index
+# and mask give the byte of the checksum and the bit, as passed to corrupt.
+# direction is the repair: a bit received as 1 is cleared, and a bit received
+# as 0 is set.
+FAMILY_FROM = 0x73124CBA
+FAMILY_TO = 0xFFFFFFFE
+FAMILY_FUNCTION = 0x039A
+WRONG_BIT = [
+    pytest.param(
+        bytes.fromhex("0000ffffef01ba4c1273feffffff9a038adb"),
+        -1,
+        0x80,
+        "1->0",
+        id="hi-7",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffff1400ba4c1273feffffff9a0351ff"),
+        -1,
+        0x40,
+        "1->0",
+        id="hi-6",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffff4b86ba4c1273feffffff9a036afc"),
+        -1,
+        0x20,
+        "1->0",
+        id="hi-5",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffff4803ba4c1273feffffff9a036bfa"),
+        -1,
+        0x10,
+        "1->0",
+        id="hi-4",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffffd54aba4c1273feffffff9a03b06f"),
+        -1,
+        0x08,
+        "1->0",
+        id="hi-3",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffffb101ba4c1273feffffff9a03bfb6"),
+        -1,
+        0x04,
+        "1->0",
+        id="hi-2",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffff5f07ba4c1273feffffff9a03d493"),
+        -1,
+        0x02,
+        "1->0",
+        id="hi-1",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffff18ccba4c1273feffffff9a037dbf"),
+        -1,
+        0x01,
+        "1->0",
+        id="hi-0",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffff7febba4c1273feffffff9a03fdbf"),
+        -2,
+        0x10,
+        "1->0",
+        id="lo-4",
+    ),
+    pytest.param(
+        bytes.fromhex("0000ffffa06eba4c1273feffffff9a037b12"),
+        -1,
+        0x08,
+        "0->1",
+        id="set-hi-3",
+    ),
+]
+FRAMES_WITH_ONE_BIT_WRONG = [
+    pytest.param(p.values[0], id=p.id) for p in WRONG_BIT
+]
+# A frame of the family with more than one bit wrong, not repaired.
+UNREPAIRABLE = bytes.fromhex("0000ffffa200ba4c1273feffffff9a037df7")
+
+
+def repaired_seq(frame_bytes: bytes) -> int:
+    return int(struct.unpack_from("<H", frame_bytes, 4)[0])
+
+
+def checksum_bit(index: int, mask: int) -> int:
+    # the checksum is little endian, so the last byte is its high byte
+    return (8 if index == -1 else 0) + mask.bit_length() - 1
+
+
+@pytest.mark.parametrize("parse", [se.msg.parse_msg, se.msg.validate_msg])
+@pytest.mark.parametrize(("rx", "index", "mask", "direction"), WRONG_BIT)
+def test_a_checksum_with_one_bit_wrong_is_repaired(
+    caplog: pytest.LogCaptureFixture,
+    parse: Callable[..., Any],
+    rx: bytes,
+    index: int,
+    mask: int,
+    direction: str,
+) -> None:
+    seq = repaired_seq(rx)
+    expected = corrupt(rx, index, mask)  # the frame as it was sent
+
+    assert parse(rx, CRC_ONLY) == (
+        seq,
+        FAMILY_FROM,
+        FAMILY_TO,
+        FAMILY_FUNCTION,
+        b"",
+    )
+
+    assert (
+        se.msg.format_msg(seq, FAMILY_FROM, FAMILY_TO, FAMILY_FUNCTION)
+        == expected
+    )
+    (logged,) = messages(caplog, logging.WARNING)
+    assert logged.startswith(f"Repaired frame seq {seq} ")
+    assert f"checksum bit {checksum_bit(index, mask)} {direction}, " in logged
+
+
+@pytest.mark.parametrize("rx", FRAMES_WITH_ONE_BIT_WRONG)
+def test_a_checksum_is_not_repaired_unless_the_repair_is_enabled(
+    caplog: pytest.LogCaptureFixture, rx: bytes
+) -> None:
+    assert se.msg.parse_msg(rx) == NOTHING
+
+    assert not messages(caplog, logging.WARNING)
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged.startswith("Checksum error.")
+
+
+@pytest.mark.parametrize(
+    ("checksum", "calcsum"),
+    [
+        pytest.param(0x1234, 0x1234, id="no-bit"),
+        pytest.param(0x0003, 0x0000, id="two-bits"),
+    ],
+)
+def test_a_checksum_without_one_bit_wrong_has_no_fault(
+    checksum: int, calcsum: int
+) -> None:
+    assert se.msg.find_fault(checksum, calcsum, 0, len(GOOD)) is None
+
+
+@pytest.mark.parametrize(
+    ("checksum", "calcsum", "fault"),
+    [
+        pytest.param(0x0001, 0x0000, ("crc", None, 0x0001, "1->0"), id="lost"),
+        pytest.param(
+            0x0000, 0x8000, ("crc", None, 0x8000, "0->1"), id="gained"
+        ),
+    ],
+)
+def test_find_fault_gives_the_checksum_bit_and_its_direction(
+    checksum: int, calcsum: int, fault: tuple[str, None, int, str]
+) -> None:
+    found = se.msg.find_fault(checksum, calcsum, 0, len(GOOD))
+
+    assert found == se.msg.Fault(*fault)
+
+
+# frames of 4095 bytes are within REPAIR_MAX_BITS, 4096 bytes are not
+@pytest.mark.parametrize(
+    ("data_len", "repaired"),
+    [
+        pytest.param(4095 - 18, True, id="at-the-limit"),
+        pytest.param(4096 - 18, False, id="above"),
+    ],
+)
+def test_a_frame_is_repaired_only_within_the_limit(
+    data_len: int, *, repaired: bool
+) -> None:
+    rx = bytes(
+        corrupt(
+            se.msg.format_msg(
+                1, FAMILY_FROM, FAMILY_TO, FAMILY_FUNCTION, bytes(data_len)
+            ),
+            -1,
+            0x01,
+        )
+    )
+
+    assert (se.msg.parse_msg(rx, CRC_ONLY) != NOTHING) == repaired
+
+
+@pytest.mark.parametrize(
+    "flips",
+    [
+        pytest.param([(-1, 0x03)], id="two-bits-high"),
+        pytest.param([(-2, 0x81)], id="two-bits-low"),
+        pytest.param([(-1, 0x01), (-2, 0x01)], id="one-bit-in-each-byte"),
+    ],
+)
+def test_a_checksum_with_more_than_one_bit_wrong_is_not_repaired(
+    caplog: pytest.LogCaptureFixture, flips: list[tuple[int, int]]
+) -> None:
+    rx = bytes(se.msg.format_msg(1, FAMILY_FROM, FAMILY_TO, FAMILY_FUNCTION))
+    for index, mask in flips:
+        rx = corrupt(rx, index, mask)
+
+    assert se.msg.parse_msg(rx, CRC_ONLY) == NOTHING
+
+    assert not messages(caplog, logging.WARNING)
+
+
+def test_a_frame_with_unexplained_bits_is_not_repaired(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert se.msg.parse_msg(UNREPAIRABLE, CRC_ONLY) == NOTHING
+
+    assert not messages(caplog, logging.WARNING)
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged.startswith("Checksum error.")
+
+
+@pytest.mark.parametrize(
+    ("msg", "index", "mask"),
+    [
+        pytest.param(GOOD, 17, 0x04, id="data"),
+        pytest.param(GOOD, 4, 0x04, id="sequence"),
+        pytest.param(GOOD, 8, 0x04, id="source"),
+    ],
+)
+def test_a_damaged_frame_other_than_its_checksum_is_not_repaired(
+    caplog: pytest.LogCaptureFixture, msg: bytes, index: int, mask: int
+) -> None:
+    rx = corrupt(msg, index, mask)
+
+    assert se.msg.parse_msg(rx, CRC_ONLY) == NOTHING
+
+    assert not messages(caplog, logging.WARNING)
+
+
+@pytest.mark.parametrize("rx", FRAMES_WITH_ONE_BIT_WRONG[:1])
+def test_a_checksum_is_not_repaired_when_the_message_is_longer(
+    caplog: pytest.LogCaptureFixture, rx: bytes
+) -> None:
+    longer = rx + b"\x00"
+
+    assert se.msg.parse_msg(longer, CRC_ONLY) == NOTHING
+
+    assert not messages(caplog, logging.WARNING)
+
+
+def test_payload_bit_flips_are_never_repaired() -> None:
+    msg = frame(1, bytes(range(1, 65)))
+    payload = [(16 + i // 8, 1 << i % 8) for i in range(8 * 64)]
+    checksum = [(-2, 1 << k) for k in range(8)] + [
+        (-1, 1 << k) for k in range(8)
+    ]
+    # every single payload bit, pairs of them, and a payload bit with a CRC bit
+    flips = [[flip] for flip in payload]
+    flips += [
+        [payload[i], payload[j]]
+        for i in range(len(payload))
+        for j in (i + 1, i + 2, i + 3, i + 97)
+        if j < len(payload)
+    ]
+    flips += [[flip, bit] for flip in payload for bit in checksum]
+
+    for flip in flips:
+        rx = msg
+        for index, mask in flip:
+            rx = corrupt(rx, index, mask)
+        assert se.msg.validate_msg(rx, CRC_ONLY) == NOTHING
+
+
+# --- repairing a bit of the header or data -----------------------------------
+
+# A bit of the sequence, addresses, function or data. The data level implies
+# the checksum level, so it is tested on its own too.
+DATA_ONLY = ("data",)
+DATA_FRAMES = [
+    pytest.param(frame(1, bytes(range(64))), id="data"),
+    pytest.param(frame(3), id="no-data"),
+]
+
+
+def inverter_frame(pmax: float, vac: float = 230.0) -> bytes:
+    """Return a performance data frame with one inverter of these values."""
+    values = [0 if c == "L" else 0.0 for c in se.dataparams.INV_IN_FMT[1:]]
+    # values in range of the other fields, by index in INV_IN_FMT
+    for index, value in {2: 300, 6: vac, 7: 5.0, 8: 50.0, 11: 350.0}.items():
+        values[index] = value
+    values[18] = pmax  # Pmax
+    dev = struct.pack(se.dataparams.INV_IN_FMT, *values)
+    data = (
+        struct.pack("<HLH", se.data.DEVICE_INVERTER, 0x73124CBA, len(dev)) + dev
+    )
+    return frame(1, data, function=se.commands.PROT_CMD_SERVER_POST_DATA)
+
+
+IN_RANGE = inverter_frame(5000.0)
+OUT_OF_RANGE = inverter_frame(6.9513e34)
+
+
+@pytest.mark.parametrize("index", [-2, -1])
+def test_a_repaired_checksum_with_values_out_of_range_is_rejected(
+    caplog: pytest.LogCaptureFixture, index: int
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    for bit in range(8):
+        rx = corrupt(OUT_OF_RANGE, index, 1 << bit)
+        assert se.msg.parse_msg(rx, CRC_ONLY) == NOTHING
+    assert "Repaired frame has values out of range" in caplog.text
+
+
+@pytest.mark.parametrize("levels", [CRC_ONLY, DATA_ONLY])
+def test_a_repaired_frame_with_values_in_range_is_accepted(
+    levels: tuple[str],
+) -> None:
+    rx = corrupt(IN_RANGE, -1, 0x01)
+
+    assert se.msg.parse_msg(rx, levels) == se.msg.validate_msg(IN_RANGE)
+
+
+def test_a_repaired_data_bit_with_values_out_of_range_is_rejected() -> None:
+    for index, mask in covered_bits(OUT_OF_RANGE):
+        rx = corrupt(OUT_OF_RANGE, index, mask)
+        assert se.msg.parse_msg(rx, DATA_ONLY) == NOTHING
+
+
+OUT_OF_RANGE_ERROR = (
+    "Repaired frame has values out of range: "
+    "inverter 73124CBA Vac=9000.0, inverter 73124CBA Pmax=20000.0"
+)
+
+
+def test_all_the_values_out_of_range_of_a_repaired_frame_are_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = corrupt(inverter_frame(20000.0, vac=9000.0), -1, 0x01)
+
+    assert se.msg.parse_msg(rx, CRC_ONLY) == NOTHING
+
+    assert messages(caplog, logging.ERROR) == [OUT_OF_RANGE_ERROR]
+
+
+def test_a_data_frame_that_does_not_decode_is_rejected_when_repaired(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    data = (
+        struct.pack("<HLH", se.data.DEVICE_INVERTER, 0x73124CBA, 500) + b"\x00"
+    )
+    msg = frame(1, data, function=se.commands.PROT_CMD_SERVER_POST_DATA)
+
+    assert se.msg.parse_msg(corrupt(msg, -1, 0x01), CRC_ONLY) == NOTHING
+    assert messages(caplog, logging.ERROR) == [
+        "Repaired frame has values out of range: frame - data=undecodable"
+    ]
+
+
+def covered_bits(msg: bytes) -> list[tuple[int, int]]:
+    """Return the bits of the sequence, addresses, function and data of msg."""
+    return [
+        (index, 1 << bit)
+        for index in range(4, len(msg) - 2)
+        for bit in range(8)
+    ]
+
+
+@pytest.mark.parametrize("levels", [se.msg.REPAIR_LEVELS, DATA_ONLY])
+@pytest.mark.parametrize("msg", DATA_FRAMES)
+def test_a_bit_of_the_header_or_data_is_repaired(
+    caplog: pytest.LogCaptureFixture, msg: bytes, levels: tuple[Any, ...]
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    expected = se.msg.validate_msg(msg)
+    assert expected != NOTHING
+
+    for index, mask in covered_bits(msg):
+        caplog.clear()
+        rx = corrupt(msg, index, mask)
+
+        assert se.msg.parse_msg(rx, levels) == expected
+        (logged,) = messages(caplog, logging.WARNING)
+        assert f"frame byte {index} bit {mask.bit_length() - 1}," in logged
+
+
+@pytest.mark.parametrize("levels", [CRC_ONLY, DATA_ONLY])
+@pytest.mark.parametrize("msg", DATA_FRAMES)
+def test_a_checksum_bit_is_repaired_by_the_data_level_too(
+    msg: bytes, levels: tuple[str]
+) -> None:
+    expected = se.msg.validate_msg(msg)
+
+    for index in (-2, -1):
+        for bit in range(8):
+            rx = corrupt(msg, index, 1 << bit)
+            assert se.msg.parse_msg(rx, levels) == expected
+
+
+@pytest.mark.parametrize("levels", [CRC_ONLY, ()])
+@pytest.mark.parametrize("msg", DATA_FRAMES)
+def test_a_bit_of_the_header_or_data_is_not_repaired_without_its_level(
+    msg: bytes, levels: tuple[Any, ...]
+) -> None:
+    for index, mask in covered_bits(msg):
+        assert se.msg.parse_msg(corrupt(msg, index, mask), levels) == NOTHING
+
+
+def test_a_pair_of_bits_of_the_header_or_data_is_not_repaired(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    msg = frame(1, bytes(range(4)))
+    bits = covered_bits(msg)
+
+    for pos, (index, mask) in enumerate(bits):
+        for other, other_mask in bits[pos + 1 :]:
+            rx = corrupt(corrupt(msg, index, mask), other, other_mask)
+            assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == NOTHING
+
+    assert not messages(caplog, logging.WARNING)
+
+
+@pytest.mark.parametrize("stride", [1, 8, 63])
+def test_a_pair_of_bits_of_a_long_frame_is_not_repaired(
+    caplog: pytest.LogCaptureFixture, stride: int
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    msg = frame(1, bytes(range(64)))
+    bits = covered_bits(msg)
+
+    for pos in range(len(bits) - stride):
+        (index, mask) = bits[pos]
+        (other, other_mask) = bits[pos + stride]
+        rx = corrupt(corrupt(msg, index, mask), other, other_mask)
+        assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == NOTHING
+
+    assert not messages(caplog, logging.WARNING)
+
+
+@pytest.mark.parametrize(
+    ("data_len", "repaired"),
+    [
+        pytest.param(4077, True, id="at-the-limit"),
+        pytest.param(4078, False, id="above"),
+    ],
+)
+def test_a_data_frame_is_repaired_only_within_the_limit(
+    data_len: int, *, repaired: bool
+) -> None:
+    rx = corrupt(frame(1, bytes(data_len)), 20, 0x01)
+
+    assert (se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) != NOTHING) == repaired
+
+
+def test_a_frame_with_trailing_bytes_is_not_repaired_in_its_data() -> None:
+    rx = corrupt(frame(1, bytes(range(4))), 20, 0x01) + b"\x00"
+
+    assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == NOTHING
+
+
+# --- saying when a frame looks repairable ------------------------------------
+
+
+def test_a_checksum_bit_that_looks_repairable_is_named_with_its_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = corrupt(GOOD, -1, 0x80)
+    direction = "1->0" if rx[-1] & 0x80 else "0->1"
+
+    assert se.msg.parse_msg(rx) == NOTHING
+
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged.startswith("Checksum error.")
+    assert logged.endswith(
+        f", looks repairable with -R crc: checksum bit 15 {direction}"
+    )
+
+
+@pytest.mark.parametrize("levels", [(), CRC_ONLY])
+def test_a_covered_bit_that_looks_repairable_is_named_with_the_data_level(
+    caplog: pytest.LogCaptureFixture, levels: tuple[Any, ...]
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+
+    assert se.msg.parse_msg(corrupt(GOOD, 17, 0x04), levels) == NOTHING
+
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged.endswith(
+        ", looks repairable with -R data: frame byte 17 bit 2"
+    )
+
+
+@pytest.mark.parametrize(
+    "rx",
+    [
+        pytest.param(corrupt(corrupt(GOOD, 17, 1), 18, 1), id="two-bits"),
+        pytest.param(corrupt(GOOD, 17, 4) + b"\x00", id="trailing-byte"),
+        pytest.param(
+            corrupt(frame(1, bytes(4078)), 20, 1), id="over-the-limit"
+        ),
+    ],
+)
+def test_a_frame_that_is_not_repairable_has_no_hint(
+    caplog: pytest.LogCaptureFixture, rx: bytes
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+
+    assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == NOTHING
+
+    assert not [m for m in messages(caplog, logging.ERROR) if "looks" in m]
+
+
+def test_a_repairable_frame_is_repaired_without_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+
+    assert se.msg.parse_msg(
+        corrupt(GOOD, 17, 0x04), DATA_ONLY
+    ) == se.msg.parse_msg(GOOD)
+
+    assert not messages(caplog, logging.ERROR)
+    (logged,) = messages(caplog, logging.WARNING)
+    assert "frame byte 17 bit 2, checksum" in logged
+
+
 # --- the parts of a frame ----------------------------------------------------
+
+
+@pytest.mark.parametrize("length", [se.msg.frame_length, se.msg.framed_length])
+@pytest.mark.parametrize("size", [0, 15, 17])
+def test_a_frame_cut_short_has_no_length(
+    length: Callable[..., Any], size: int
+) -> None:
+    assert length(GOOD[:size]) is None
+
+
+def test_the_shortest_frame_is_framed_with_one_bit_wrong() -> None:
+    assert se.msg.framed_length(corrupt(EMPTY, -1, 0x01)) == len(EMPTY)
 
 
 @pytest.mark.parametrize(
@@ -358,6 +907,17 @@ def test_checksum_error_reports_the_calculated_sum_as_expected(
 )
 def test_the_offset_of_a_magic_number(msg: bytes, offset: int | None) -> None:
     assert se.msg.magic_offset(msg) == offset
+
+
+def test_each_byte_of_the_crc_input_has_its_byte_in_the_frame() -> None:
+    # big endian in the CRC input and little endian in the frame, then the data
+    assert [se.msg.crc_frame_byte(index) for index in range(14)] == [
+        *(5, 4),
+        *(9, 8, 7, 6),
+        *(13, 12, 11, 10),
+        *(15, 14),
+        *(16, 17),
+    ]
 
 
 # --- reading messages --------------------------------------------------------
@@ -438,6 +998,19 @@ def test_read_msg_discards_the_bytes_after_a_frame_that_are_not_a_frame(
     assert "Discarding 3 bytes before the magic number" in messages(
         caplog, DATA_LEVEL
     )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_a_magic_number_in_the_data_of_a_damaged_frame_does_not_end_it(
+    source: Any,
+) -> None:
+    # the data holds a magic number and a frame; the checksum has one bit
+    # wrong, so the frame is kept whole and not split at the magic number
+    data = bytes(range(20)) + MAGIC + bytes(range(20))
+    damaged = corrupt(frame(3, data), -1, 0x01)
+    reader = new_reader(source(MAGIC + damaged + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(damaged, False), (EMPTY, False), (b"", True)]
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -539,6 +1112,23 @@ def test_read_msg_finds_the_frame_after_a_frame_that_lost_a_byte(
 
     results = read_all(reader)
 
+    assert EMPTY in [msg for msg, _ in results]
+
+
+def test_a_bit_repaired_frame_with_a_magic_in_its_data_keeps_the_next_frame() -> (
+    None
+):
+    # one bit wrong in a frame whose data holds a frame: it is explained by
+    # its checksum, so the frame that follows needs no magic number and is
+    # kept, and the frame in the data is not taken from the pushed back bytes
+    inner = frame(7, b"\x0a")
+    damaged = corrupt(frame(1, MAGIC + inner), -1, 0x01)
+    follower = frame(3, b"\x09")
+    infile = make_file(MAGIC + damaged + follower + MAGIC + EMPTY)
+
+    results = read_all(new_reader(infile))
+
+    assert [msg for msg, _ in results[:2]] == [damaged, follower]
     assert EMPTY in [msg for msg, _ in results]
 
 
@@ -650,12 +1240,42 @@ def test_read_msg_on_a_pipe_reads_the_telegram_and_then_the_end() -> None:
     assert results == [(REAL_FIRST, False), (REAL_SECOND, False), (b"", True)]
 
 
+def frame_ending_in_a_magic_prefix() -> bytes:
+    """
+    Return a frame whose checksum is one bit wrong, and ends in 0x12.
+
+    The last byte of the frame is the high byte of the checksum, so the
+    checksum is the calculated one with bit 0 flipped, and its high byte is
+    0x12, the start of the magic number.
+    """
+    for seq in range(1, 0x10000):
+        good = frame(seq)
+        (checksum,) = struct.unpack("<H", good[-2:])
+        if checksum >> 8 == 0x12:
+            return good[:-2] + struct.pack("<H", checksum ^ 0x0001)
+    msg = "no frame ends in 0x12"
+    raise AssertionError(msg)
+
+
+def test_a_frame_explained_by_a_bit_that_ends_in_a_magic_prefix_is_not_framed() -> (
+    None
+):
+    # the frame may be cut short by the next magic number, so it is pushed
+    # back, and the magic number is found, instead of the next frame following
+    bad = frame_ending_in_a_magic_prefix()
+    assert se.msg.frame_length(bad) is None
+    assert se.msg.framed_length(bad) is None
+    reader = new_reader(make_file(MAGIC + bad + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(bad, False), (EMPTY, False), (b"", True)]
+
+
 @pytest.mark.parametrize("source", SOURCES)
 def test_read_msg_pushes_back_a_frame_with_a_bad_checksum_after_a_frame(
     caplog: pytest.LogCaptureFixture, source: Any
 ) -> None:
     log_all(caplog, DATA_LEVEL)
-    # a bad checksum, so the frame is pushed back
+    # two bits wrong: not explained by one bit, so the frame is pushed back
     broken = corrupt(GOOD, -1, 0x03)
     reader = new_reader(source(MAGIC + GOOD + broken + MAGIC + EMPTY))
 
