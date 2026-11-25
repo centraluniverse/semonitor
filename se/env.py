@@ -30,8 +30,6 @@ RunMode = namedtuple(
     "RunMode",
     (
         "serial_device",  # boolean
-        "serial_type",  # serial device type: "2" or "4"
-        "passive_mode",  # boolean
         "master_mode",  # boolean
         "following",  # boolean
     ),
@@ -374,16 +372,14 @@ def _validate_serial(parser, args, *, serial_device):
         )
 
 
-def _validate_mode(parser, args):
+def _validate_mode(parser, args, *, serial_device):
     """
     Validate the master and command mode.
 
     Args:
         parser: The parser, to report an invalid combination of options.
         args: The parsed arguments.
-
-    Returns:
-        True if the mode is passive.
+        serial_device: True if the data source is a serial device.
     """
     if args.master:
         if args.type != "4":
@@ -394,13 +390,13 @@ def _validate_mode(parser, args):
             )
 
     # command mode validation
-    if args.commands and len(args.slaves) != 1:
-        parser.error(
-            "Exactly one slave address must be specified for command mode"
-        )
-
-    # an RS232 device is always active, an RS485 device only as a master
-    return not (args.type == "2" or args.master or args.commands)
+    if args.commands:
+        if len(args.slaves) != 1:
+            parser.error(
+                "Exactly one slave address must be specified for command mode"
+            )
+        if not serial_device:
+            parser.error("Command mode only allowed with a serial device")
 
 
 def _log_arguments(args):
@@ -449,12 +445,10 @@ def get_args():
     _configure_logging(args)
     serial_device = _is_serial_device(args)
     _validate_serial(parser, args, serial_device=serial_device)
-    passive_mode = _validate_mode(parser, args)
+    _validate_mode(parser, args, serial_device=serial_device)
     _log_arguments(args)
 
     return (
         args,
-        RunMode(
-            serial_device, args.type, passive_mode, args.master, args.follow
-        ),
+        RunMode(serial_device, args.master, args.follow),
     )

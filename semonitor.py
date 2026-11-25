@@ -111,11 +111,9 @@ def read_data(args, mode, state, files):
     process is logged and re-raised only if the xerror option is set.
     """
     eof = False
-    if mode.passive_mode:
-        # skip data until the start of the first complete message
-        (msg, eof) = se.msg.read_msg(files.data, files.rec, mode, state)
+    reader = se.msg.MsgReader(files.data, files.rec, mode, state)
     while not eof:
-        (msg, eof) = se.msg.read_msg(files.data, files.rec, mode, state)
+        (msg, eof) = reader.read_msg()
         if eof:  # end of file
             logger.info("End of file")
         if msg == b"\x00" * len(msg):  # ignore messages containing all zeros
@@ -281,6 +279,7 @@ def do_commands(args, mode, state, files):
 
     Responses are written to the output file, with a pause between commands.
     """
+    reader = se.msg.MsgReader(files.data, files.rec, mode, state)
     for command in args.commands:
         # format the command parameters
         function = int(command[0], 16)
@@ -303,7 +302,7 @@ def do_commands(args, mode, state, files):
             # grant control of the bus to the slave
             master_grant(state, files.data, files.rec, args.slaves[0])
         # wait for the response to the command
-        (msg, _eof) = se.msg.read_msg(files.data, files.rec, mode, state)
+        (msg, _eof) = reader.read_msg()
         (_msg_seq, _from_addr, _to_addr, response, data) = se.msg.parse_msg(msg)
         msg_data = se.data.parse_data(response, data)
         # write response to output file
@@ -349,8 +348,12 @@ def read_input(args, mode, state, files):
     return False
 
 
-def read_passive(args, mode, state, files):
-    """Read the input to its end, and exit with an error if that fails."""
+def read_to_end(args, mode, state, files):
+    """
+    Read a file or stdin to its end on this thread, then return.
+
+    Exits with an error if reading fails.
+    """
     if not read_input(args, mode, state, files):
         terminate(1, "Reading the input failed, exiting")
 
@@ -432,14 +435,11 @@ def main():
     files = Files(data_file, out_file, rec_file, rej_file)
 
     # figure out what to do based on the mode of operation
-    if mode.passive_mode:  # only reading from file or serial device
-        # read until eof then terminate
-        read_passive(args, mode, state, files)
-    # reading and writing to a serial device
-    elif args.commands:  # commands were specified
-        # perform commands then terminate
+    if args.commands:  # commands were specified
+        # perform commands on the serial device then terminate
         do_commands(args, mode, state, files)
-    else:  # interacting over RS232 or RS485
+    elif mode.following:  # a serial device or a followed file
+        # read in a thread, until the input is lost
         # start a separate thread for reading
         read_thread = threading.Thread(
             name=READ_THREAD_NAME,
@@ -453,6 +453,9 @@ def main():
             start_master(args=(state, data_file, rec_file, args.slaves))
         # wait for termination
         block(state, read_thread)
+    else:  # a file or stdin
+        # read until eof then terminate
+        read_to_end(args, mode, state, files)
 
     # cleanup
     se.files.close_data(data_file)
