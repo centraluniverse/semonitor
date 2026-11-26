@@ -272,9 +272,13 @@ def readPassive(args, mode, state, dataFile, recFile, outFile, rejects):
 
 
 # wait until keyboard interrupt
-def block(state):
+def block(state, readThread=None):
     try:
         while True:
+            # a read thread that stopped lost its input, which is an error
+            if readThread is not None and not readThread.is_alive():
+                se.logutils.dumpState(state)
+                terminate(1, "Reading stopped, the input was lost")
             time.sleep(1)
     except KeyboardInterrupt:
         se.logutils.dumpState(state)
