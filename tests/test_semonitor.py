@@ -1459,7 +1459,6 @@ def test_file_is_read_and_the_json_goes_to_a_file(
     assert Path("out.json").read_bytes() == golden("json", sample).read_bytes()
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #63")
 def test_serial_device_is_only_listened_to_in_passive_mode(
     run_semonitor, golden, monkeypatch, sample
 ):
@@ -1481,7 +1480,6 @@ def test_serial_device_is_only_listened_to_in_passive_mode(
     assert line.closed
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #63")
 def test_serial_device_output_is_appended_with_option_a(
     run_semonitor, golden, monkeypatch, sample
 ):
