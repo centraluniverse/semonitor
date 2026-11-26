@@ -259,9 +259,15 @@ def startMaster(args: tuple[Any, ...]) -> None:
 
 
 # wait until keyboard interrupt
-def block(state: dict[str, Any]) -> None:
+def block(
+    state: dict[str, Any], readThread: threading.Thread | None = None
+) -> None:
     try:
         while True:
+            # a read thread that stopped lost its input, which is an error
+            if readThread is not None and not readThread.is_alive():
+                se.logutils.dumpState(state)
+                terminate(1, "Reading stopped, the input was lost")
             time.sleep(1)
     except KeyboardInterrupt:
         se.logutils.dumpState(state)
