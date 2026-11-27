@@ -7,7 +7,9 @@ with SolarEdge inverters, including their CRC-16 checksums.
 
 import enum
 import functools
+import logging
 import struct
+import threading
 import time
 from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
 
@@ -202,8 +204,14 @@ class Framer:
         """Start with an empty buffer, looking for the magic number."""
         self._buf = bytearray()
         self._stage = Stage.SYNC
+        # the bytes at the start of the buffer that are counted as rejected
+        # already, as they were part of a message that was rejected
+        self._counted = 0
         # the bytes at the start of the buffer without a magic number in them
         self._scanned = 0
+        # True if a block of the junk before the magic number was counted as
+        # rejected already, so the rest of it is not counted again
+        self._junk_counted = False
 
     def feed(self, data: bytes) -> None:
         """Add the bytes read to the buffer."""
@@ -248,6 +256,8 @@ class Framer:
                 self._scanned -= self._discard_junk(self._scanned, ended=False)
             return None
         self._scanned = 0
+        if index == 0:  # nothing is discarded, the bytes counted are behind us
+            self._counted = 0
         self._discard_junk(index, ended=True)
         del self._buf[:MAGIC_LEN]
         self._stage = Stage.FIRST
@@ -261,9 +271,10 @@ class Framer:
         repaired. If the length is confirmed by its inverse but the checksum is
         wrong, a lost or added byte may have shifted the frame, so the frame
         that follows may be in its bytes. They are kept, for the magic number
-        search. A header whose length disagrees with its inverse is rejected,
-        as an empty message, and its bytes are kept the same way: they may hold
-        the magic number of the next telegram.
+        search, and not counted again when they are discarded. A header whose
+        length disagrees with its inverse is rejected, as an empty message,
+        and its bytes are kept the same way: they may hold the magic number of
+        the next telegram.
 
         Returns:
             The frame, _AGAIN or None, see next_frame.
@@ -278,6 +289,7 @@ class Framer:
         if length is None:
             (data_len, data_len_inv) = struct.unpack_from("<HH", header)
             reject_inverse(header, data_len, data_len_inv)
+            self._counted = MSG_HDR_LEN
             self._stage = Stage.SYNC
             # an empty message, so that a caller that waits for a response
             # goes on
@@ -286,7 +298,9 @@ class Framer:
             return None
         msg = bytes(buf[:length])
         framed = framed_length(msg) is not None
-        if len(msg) < length or framed:  # else kept, for the magic number
+        if len(msg) == length and not framed:
+            self._counted = len(msg)
+        else:
             del buf[: len(msg)]
         self._stage = Stage.CHAINED if framed else Stage.SYNC
         return msg
@@ -361,7 +375,8 @@ class Framer:
 
         Junk without a magic number is not kept until one comes: each block
         of it is discarded as soon as it is scanned, so the buffer does not
-        grow without limit. The blocks are the same however the bytes arrive.
+        grow without limit. The blocks are the same however the bytes arrive,
+        and the junk is counted once, however many blocks it takes.
 
         Args:
             length: The number of bytes at the start without a magic number.
@@ -373,30 +388,45 @@ class Framer:
         """
         discarded = 0
         while length - discarded >= JUNK_BLOCK:
-            self._discard(JUNK_BLOCK)
+            # the counted bytes of a rejected message may go past the block
+            counted = max(0, self._counted - JUNK_BLOCK)
+            self._junk_counted |= self._discard(JUNK_BLOCK)
+            self._counted = counted
             discarded += JUNK_BLOCK
         if ended:
             self._discard(length - discarded)
             discarded = length
+            self._junk_counted = False
         return discarded
 
-    def _discard(self, length: int) -> None:
+    def _discard(self, length: int) -> bool:
         """
-        Log the bytes that are discarded before a magic number.
+        Log the bytes that are discarded before a magic number, and count them.
 
-        Each discard is logged at DATA, as the stream is damaged, not the
-        program.
+        A rejected message that was kept to be read again is already counted,
+        so the discard of its bytes is not counted again, nor is the rest of
+        junk of which a block was counted. Each discard is logged at DATA, as
+        the stream is damaged, not the program.
 
         Args:
             length: The number of bytes to discard from the start.
+
+        Returns:
+            True if the discard was counted as a rejected message.
         """
         if not length:
-            return
+            return False
         data = bytes(self._buf[:length])
         del self._buf[:length]
+        counted = self._counted
+        self._counted = 0
         logger.data("Discarding %s bytes before the magic number", len(data))
         for line in se.logutils.format_data(data):
             logger.data(line)
+        if len(data) > counted and not self._junk_counted:
+            TALLY.add_rejected()
+            return True
+        return False
 
 
 def magic_offset(msg: bytes) -> int | None:
@@ -497,6 +527,77 @@ def framed_length(msg: bytes) -> int | None:
     return size
 
 
+class Tally:
+    """
+    Count the messages rejected and repaired, for the summary of a run.
+
+    The reader can run in a thread, so the counts are kept under a lock.
+    """
+
+    def __init__(self) -> None:
+        """Start the counts at zero."""
+        self._lock = threading.Lock()
+        self._clear()
+
+    def _clear(self) -> None:
+        self.rejected = 0
+        self.looks = dict.fromkeys(REPAIR_LEVELS, 0)
+        self.repaired = dict.fromkeys(REPAIR_LEVELS, 0)
+        self.out_of_range = 0
+
+    def add_rejected(self) -> None:
+        """Count a rejected message."""
+        with self._lock:
+            self.rejected += 1
+
+    def add_looks(self, level: str) -> None:
+        """Count a rejected message that looks repairable at the level."""
+        with self._lock:
+            self.looks[level] += 1
+
+    def add_repaired(self, level: str) -> None:
+        """Count a message that is repaired at the level."""
+        with self._lock:
+            self.repaired[level] += 1
+
+    def add_out_of_range(self) -> None:
+        """Count a frame with values out of range, or a repair of one."""
+        with self._lock:
+            self.out_of_range += 1
+
+    def take_summary(self) -> tuple[int, str] | None:
+        """
+        Return the summary of the counts, and clear them.
+
+        Returns:
+            A tuple (level, text) for the log, or None if nothing was counted.
+        """
+        with self._lock:
+            rejected, looks, repaired, out_of_range = (
+                self.rejected,
+                dict(self.looks),
+                dict(self.repaired),
+                self.out_of_range,
+            )
+            self._clear()
+        if not rejected and not any(repaired.values()) and not out_of_range:
+            return None
+        text = (
+            f"{rejected} messages rejected ({looks['crc']} look repairable "
+            f"with -R crc, {looks['data']} with -R data), "
+            f"{repaired['crc']} repaired at level crc, "
+            f"{repaired['data']} at level data, "
+            f"{out_of_range} with values out of range"
+        )
+        return (
+            logging.ERROR if rejected or out_of_range else logging.WARNING,
+            text,
+        )
+
+
+TALLY = Tally()
+
+
 def parse_msg(
     msg: bytes, repair: Collection[str] = ()
 ) -> tuple[int, int, int, int, bytes]:
@@ -517,6 +618,7 @@ def parse_msg(
         len(msg) < MSG_HDR_LEN + CHECKSUM_LEN
     ):  # throw out messages that are too short
         logger.data("Threw out a message that was too short")
+        TALLY.add_rejected()
         return (0, 0, 0, 0, b"")
     (msg_seq, from_addr, to_addr, function, data) = validate_msg(msg, repair)
     return (msg_seq, from_addr, to_addr, function, data)
@@ -531,6 +633,7 @@ def reject_msg(
     Returns:
         The empty message tuple (0, 0, 0, 0, b"").
     """
+    TALLY.add_rejected()
     logger.error(reason, *args)
     for line in se.logutils.format_data(msg):
         logger.data(line)
@@ -837,6 +940,7 @@ def repair_checksum(
     if repaired is None or fault is None:
         reason = "Checksum error. Expected 0x%04x, got 0x%04x"
         if fault is not None and not enabled:
+            TALLY.add_looks(fault.level)
             reason += hint(fault)
         return reject_msg(msg, reason, calcsum, checksum)
     (msg_seq, from_addr, to_addr, function) = struct.unpack(
@@ -845,11 +949,13 @@ def repair_checksum(
     data = repaired[MSG_HDR_LEN : MSG_HDR_LEN + data_len]
     violations = repaired_violations(function, data)
     if violations:
+        TALLY.add_out_of_range()
         return reject_msg(
             repaired,
             "Repaired frame has values out of range: %s",
             ", ".join(violations),
         )
+    TALLY.add_repaired(fault.level)
     return (msg_seq, from_addr, to_addr, function, data)
 
 

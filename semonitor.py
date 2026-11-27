@@ -66,8 +66,16 @@ class Files:
     rej: BinaryIO | None = None
 
 
+def log_summary() -> None:
+    """Log the messages rejected and repaired since the last summary, if any."""
+    summary = se.msg.TALLY.take_summary()
+    if summary is not None:
+        logger.log(*summary)
+
+
 def terminate(code: int = 0, msg: str | bytes = b"") -> NoReturn:
     """Log msg, at info level for code 0 or error level otherwise, and exit."""
+    log_summary()
     if code == 0:
         logger.info(msg)
     else:
@@ -141,6 +149,7 @@ def check_frame(
         )
     if not errors:
         return True
+    se.msg.TALLY.add_out_of_range()
     logger.error(
         "Values out of range%s: %s, frame %s",
         " (discarded)" if args.strict else "",
@@ -222,8 +231,8 @@ def process_msg(
     Parse a received message and act on it.
 
     Performance data is written to the output file, and in master mode a reply
-    is sent when one is due. Data with values out of range is logged as an
-    error, and discarded with --strict (see check_frame).
+    is sent when one is due. Data with values out of range is counted and
+    logged as an error, and discarded with --strict (see check_frame).
     """
     # parse the message
     (msg_seq, from_addr, to_addr, function, data) = se.msg.parse_msg(
@@ -497,6 +506,7 @@ def next_seq() -> int:
 def main() -> None:
     # create the state variables with timestamps
     state: dict[str, Any] = {}
+    se.msg.TALLY.take_summary()  # the counts of this run start at zero
     se.logutils.set_state(state, "readThread", value=False)
     se.logutils.set_state(state, "masterThread", value=False)
     se.logutils.set_state(state, "masterTimer", value=False)
@@ -560,6 +570,7 @@ def main() -> None:
     # cleanup
     se.files.close_data(data_file)
     se.files.close_out_files(rec_file, out_file, rej_file)
+    log_summary()
 
 
 if __name__ == "__main__":

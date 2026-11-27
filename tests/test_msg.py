@@ -697,6 +697,21 @@ def test_all_the_values_out_of_range_of_a_repaired_frame_are_logged(
     assert messages(caplog, logging.ERROR) == [OUT_OF_RANGE_ERROR]
 
 
+def test_a_repair_with_values_out_of_range_is_counted_as_such() -> None:
+    se.msg.TALLY.take_summary()
+
+    se.msg.parse_msg(corrupt(OUT_OF_RANGE, -1, 0x01), CRC_ONLY)
+
+    assert se.msg.TALLY.take_summary() == (
+        logging.ERROR,
+        (
+            "1 messages rejected (0 look repairable with -R crc, 0 with -R "
+            "data), 0 repaired at level crc, 0 at level data, 1 with "
+            "values out of range"
+        ),
+    )
+
+
 def test_a_data_frame_that_does_not_decode_is_rejected_when_repaired(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -944,6 +959,7 @@ def test_read_msg_discards_the_bytes_before_the_first_magic_number(
     assert "Discarding 4 bytes before the magic number" in messages(
         caplog, DATA_LEVEL
     )
+    assert se.msg.TALLY.take_summary()[1].startswith("1 messages rejected")  # type: ignore[index]  # fails if there is no summary
 
 
 # Two acknowledgments as the inverter sends them, one after the other with
@@ -1036,10 +1052,11 @@ def test_read_msg_keeps_the_bytes_after_a_message_that_are_not_a_frame(
 
     assert read_all(reader) == [(GOOD, False), (b"", True)]
 
-    # the bytes are not a frame: they are discarded
+    # the bytes are not a frame: they are discarded, and counted as rejected
     assert "Discarding 2 bytes before the magic number" in messages(
         caplog, DATA_LEVEL
     )
+    assert se.msg.TALLY.take_summary()[1].startswith("1 messages rejected")  # type: ignore[index]  # fails if there is no summary
     # and validate_msg discards the extra bytes of a frame that has them
     assert se.msg.parse_msg(GOOD + b"\xaa\xbb") == (
         1,
@@ -1146,6 +1163,7 @@ def test_a_fragment_before_a_magic_number_loses_no_frame(
     assert EMPTY in [msg for msg, _ in results]
     # a data stream error, not a program error: logged at DATA, not an error
     assert not messages(caplog, logging.ERROR)
+    assert se.msg.TALLY.take_summary()[1].startswith("1 messages rejected")  # type: ignore[index]  # fails if there is no summary
 
 
 @pytest.mark.parametrize("cut", [1, 3, 5])
@@ -1181,6 +1199,7 @@ def test_read_msg_skips_a_repeated_magic_number_silently(
     assert read_all(reader) == [(GOOD, False), (EMPTY, False), (b"", True)]
     # a repeated magic number is no data, and it is in every telegram
     assert not messages(caplog, DATA_LEVEL)
+    assert not se.msg.TALLY.take_summary()
 
 
 # frames from a recording of an inverter, 20230621.rec: the first is preceded
@@ -1446,8 +1465,15 @@ def test_the_framer_gives_the_same_frames_however_the_bytes_arrive(
     runs = []
     for size in (len(stream), 1, 7):
         caplog.clear()
+        se.msg.TALLY.take_summary()
         frames = feed_in_pieces(stream, size)
-        runs.append((frames, messages(caplog, DATA_LEVEL)))
+        runs.append(
+            (
+                frames,
+                messages(caplog, DATA_LEVEL),
+                se.msg.TALLY.take_summary(),
+            )
+        )
 
     whole, *pieces = runs
     assert whole[0] == expected
@@ -1458,6 +1484,7 @@ def test_at_the_end_of_the_input_what_is_left_is_discarded_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     log_all(caplog, DATA_LEVEL)
+    se.msg.TALLY.take_summary()
     framer = se.msg.Framer()
     framer.feed(b"junk")
 
@@ -1468,12 +1495,14 @@ def test_at_the_end_of_the_input_what_is_left_is_discarded_once(
         "Discarding 4 bytes before the magic number",
         *se.logutils.format_data(b"junk"),
     ]
+    assert se.msg.TALLY.take_summary()[1].startswith("1 messages rejected")  # type: ignore[index]  # fails if there is no summary
 
 
 def test_a_long_run_of_junk_gives_the_same_frames_fed_at_once_or_a_byte_at_a_time(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     log_all(caplog, DATA_LEVEL)
+    se.msg.TALLY.take_summary()
     stream = bytes(5000) + MAGIC + GOOD + MAGIC + EMPTY
 
     caplog.clear()
@@ -1506,16 +1535,18 @@ def test_junk_without_a_magic_number_is_not_kept(
     )
 
 
-def test_junk_longer_than_a_block_is_discarded_in_blocks(
+def test_junk_longer_than_a_block_is_discarded_in_blocks_and_counted_once(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(se.msg, "JUNK_BLOCK", 64)
     log_all(caplog, DATA_LEVEL)
+    se.msg.TALLY.take_summary()
     stream = bytes(150) + MAGIC + GOOD
 
     caplog.clear()
     whole = feed_in_pieces(stream, len(stream))
     whole_log = messages(caplog, DATA_LEVEL)
+    whole_summary = se.msg.TALLY.take_summary()
     caplog.clear()
     one_at_a_time = feed_in_pieces(stream, 1)
 
@@ -1527,6 +1558,8 @@ def test_junk_longer_than_a_block_is_discarded_in_blocks(
         "Discarding 64 bytes before the magic number",
         "Discarding 22 bytes before the magic number",
     ]
+    assert whole_summary[1].startswith("1 messages rejected")  # type: ignore[index]  # fails if there is no summary
+    assert se.msg.TALLY.take_summary()[1].startswith("1 messages rejected")  # type: ignore[index]  # fails if there is no summary
 
 
 def test_a_magic_number_after_a_block_of_junk_is_found(
@@ -1554,6 +1587,68 @@ def test_a_later_frame_cut_off_in_its_header_does_not_delay_the_next() -> None:
 def test_an_input_that_starts_with_a_frame_without_a_magic_number() -> None:
     # as when the reading starts halfway a telegram
     assert feed_in_pieces(GOOD + MAGIC + EMPTY, 7) == [EMPTY]
+
+
+def test_the_bytes_of_a_frame_that_was_returned_are_not_counted_again(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # the frame is returned to be rejected, and counted by the caller, so the
+    # discard of its bytes at the end of the input is not counted again
+    log_all(caplog, DATA_LEVEL)
+    se.msg.TALLY.take_summary()
+    framer = se.msg.Framer()
+    framer.feed(MAGIC + corrupt(GOOD, -1, 0x03))
+
+    assert framer.next_frame() == corrupt(GOOD, -1, 0x03)
+    assert framer.next_frame(eof=True) is None
+
+    assert "Discarding 21 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+    assert se.msg.TALLY.take_summary() is None
+
+
+# A frame of 64 bytes, which the framer returns to be rejected.
+TWO_BITS_WRONG = corrupt(frame(1, bytes(46)), -1, 0x03)
+
+
+@pytest.mark.parametrize(
+    ("stream", "rejected"),
+    [
+        pytest.param(
+            b"x" + MAGIC + GOOD + b"x" + MAGIC + EMPTY, 2, id="single-bytes"
+        ),
+        pytest.param(
+            bytes(70) + MAGIC + GOOD + b"x" + MAGIC + EMPTY,
+            2,
+            id="longer-than-a-block",
+        ),
+        pytest.param(
+            MAGIC + TWO_BITS_WRONG + bytes(100) + MAGIC + EMPTY,
+            1,
+            id="after-a-frame-counted-by-the-caller",
+        ),
+        pytest.param(
+            MAGIC + TWO_BITS_WRONG + b"x" + MAGIC + EMPTY,
+            1,
+            id="a-byte-after-a-frame-of-a-block",
+        ),
+        pytest.param(
+            MAGIC + TWO_BITS_WRONG + MAGIC + EMPTY,
+            0,
+            id="only-a-frame-counted-by-the-caller",
+        ),
+    ],
+)
+@pytest.mark.parametrize("block", [64, 40])
+def test_each_run_of_junk_is_counted_once(
+    monkeypatch: pytest.MonkeyPatch, stream: bytes, rejected: int, block: int
+) -> None:
+    monkeypatch.setattr(se.msg, "JUNK_BLOCK", block)
+
+    feed_in_pieces(stream, len(stream))
+
+    assert se.msg.TALLY.rejected == rejected
 
 
 # --- reading recordings ------------------------------------------------------
@@ -1855,3 +1950,56 @@ def test_read_msg_reads_a_body_longer_than_32767_bytes(source: Any) -> None:
     reader = new_reader(source(MAGIC + big + MAGIC + EMPTY))
 
     assert read_all(reader) == [(big, False), (EMPTY, False), (b"", True)]
+
+
+# --- counting the messages rejected and repaired -----------------------------
+
+
+def test_the_tally_counts_rejected_and_repaired_messages() -> None:
+    data_flip = corrupt(GOOD, 17, 0x04)
+
+    se.msg.parse_msg(data_flip)
+    se.msg.parse_msg(corrupt(GOOD, -1, 0x80))
+    se.msg.parse_msg(data_flip, DATA_ONLY)
+
+    expected = (
+        "2 messages rejected (1 look repairable with -R crc, 1 with -R data), "
+        "0 repaired at level crc, 1 at level data, 0 with values out of range"
+    )
+    assert se.msg.TALLY.take_summary() == (logging.ERROR, expected)
+
+
+def test_the_tally_counts_every_message() -> None:
+    for _ in range(2):
+        se.msg.parse_msg(corrupt(GOOD, -1, 0x80))
+        se.msg.parse_msg(corrupt(GOOD, -1, 0x80), CRC_ONLY)
+        se.msg.parse_msg(corrupt(OUT_OF_RANGE, -1, 0x01), CRC_ONLY)
+
+    assert se.msg.TALLY.take_summary() == (
+        logging.ERROR,
+        (
+            "4 messages rejected (2 look repairable with -R crc, 0 with -R "
+            "data), 2 repaired at level crc, 0 at level data, 2 with values "
+            "out of range"
+        ),
+    )
+
+
+def test_a_summary_of_repairs_only_is_a_warning() -> None:
+    se.msg.TALLY.take_summary()
+
+    se.msg.parse_msg(corrupt(GOOD, -1, 0x80), CRC_ONLY)
+
+    expected = (
+        "0 messages rejected (0 look repairable with -R crc, 0 with -R data), "
+        "1 repaired at level crc, 0 at level data, 0 with values out of range"
+    )
+    assert se.msg.TALLY.take_summary() == (logging.WARNING, expected)
+
+
+def test_a_valid_frame_is_not_counted() -> None:
+    se.msg.TALLY.take_summary()
+
+    se.msg.parse_msg(GOOD)
+
+    assert se.msg.TALLY.take_summary() is None
