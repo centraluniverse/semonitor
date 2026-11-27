@@ -758,7 +758,7 @@ semonitor <your-semonitor-args> | pee \
   remove `"cat"` to run quietly.
 * **Dummy credentials:** Even with anonymous access enabled on Mosquitto,
   `se2mqtt` requires all of its options, so `-u` and `-p` have to be given.
-  `se2influx` defaults to the user and password `root`.
+  `se2influx` defaults to the user `root` and no password.
 * **State file:** `se2state` needs `-o` to know where to keep its state, and
   `-i` with the serial numbers of the inverters the first time, to create it.
 * **Options:** only `se2influx` has `--help`. The others use plain options,
