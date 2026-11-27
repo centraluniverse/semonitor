@@ -52,8 +52,16 @@ class Files:
     rej: object = None  # the file to record the discarded frames to, if any
 
 
+def log_summary():
+    """Log the messages rejected and repaired since the last summary, if any."""
+    summary = se.msg.TALLY.take_summary()
+    if summary is not None:
+        logger.log(*summary)
+
+
 def terminate(code=0, msg=b""):
     """Log msg, at info level for code 0 or error level otherwise, and exit."""
+    log_summary()
     if code == 0:
         logger.info(msg)
     else:
@@ -137,8 +145,8 @@ def process_msg(msg, args, mode, state, files):
     Parse a received message and act on it.
 
     Performance data is written to the output file, and in master mode a reply
-    is sent when one is due. Data with implausible values is logged as an
-    error, and discarded if args.strict is set.
+    is sent when one is due. Data with implausible values is counted and logged
+    as an error, and discarded if args.strict is set.
     """
     # parse the message
     (msg_seq, from_addr, to_addr, function, data) = se.msg.parse_msg(
@@ -163,6 +171,7 @@ def process_msg(msg, args, mode, state, files):
                     msg.hex(),
                 )
             if errors:
+                se.msg.TALLY.add_implausible()
                 logger.error(
                     "Implausible values%s: %s, frame %s",
                     " (discarded)" if args.strict else "",
@@ -401,6 +410,7 @@ def next_seq():
 def main():
     # create the state variables with timestamps
     state = {}
+    se.msg.TALLY.take_summary()  # the counts of this run start at zero
     se.logutils.set_state(state, "readThread", value=False)
     se.logutils.set_state(state, "masterThread", value=False)
     se.logutils.set_state(state, "masterTimer", value=False)
@@ -464,6 +474,7 @@ def main():
     # cleanup
     se.files.close_data(data_file)
     se.files.close_out_files(rec_file, out_file, rej_file)
+    log_summary()
 
 
 if __name__ == "__main__":
