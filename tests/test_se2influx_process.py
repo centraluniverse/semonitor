@@ -64,7 +64,6 @@ def parse(
     return run
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #90")
 def test_the_defaults(parse: Callable[..., Any]) -> None:
     args = parse()
 
