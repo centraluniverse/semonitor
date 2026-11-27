@@ -10,6 +10,7 @@ from typing import NamedTuple
 import pytest
 
 import se.data
+import se.msg
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SEMONITOR = REPO_ROOT / "semonitor.py"
@@ -85,6 +86,12 @@ def absolute_limits():
 def workdir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def tally():
+    # the messages rejected are counted in module state, so start at zero
+    se.msg.TALLY.take_summary()
 
 
 @pytest.fixture
