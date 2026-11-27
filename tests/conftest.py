@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import pytest
 
 import se.data
+import se.msg
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -90,6 +91,12 @@ def absolute_limits() -> Iterator[None]:
 def workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def tally() -> None:
+    # the messages rejected are counted in module state, so start at zero
+    se.msg.TALLY.take_summary()
 
 
 @pytest.fixture
