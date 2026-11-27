@@ -52,8 +52,16 @@ class Files:
     out: object  # the file to write the JSON to
 
 
+def log_summary():
+    """Log the messages rejected and repaired since the last summary, if any."""
+    summary = se.msg.TALLY.take_summary()
+    if summary is not None:
+        logger.log(*summary)
+
+
 def terminate(code=0, msg=b""):
     """Log msg, at info level for code 0 or error level otherwise, and exit."""
+    log_summary()
     if code == 0:
         logger.info(msg)
     else:
@@ -157,6 +165,7 @@ def process_msg(msg, args, mode, state, files):
         ):  # performance data
             violations = se.dataparams.check_values(msg_data)
             if violations:
+                se.msg.TALLY.add_implausible()
                 logger.error(
                     "Implausible values%s: %s, frame %s",
                     " (discarded)" if args.strict else "",
@@ -390,6 +399,7 @@ def next_seq():
 def main():
     # create the state variables with timestamps
     state = {}
+    se.msg.TALLY.take_summary()  # the counts of this run start at zero
     se.logutils.set_state(state, "readThread", value=False)
     se.logutils.set_state(state, "masterThread", value=False)
     se.logutils.set_state(state, "masterTimer", value=False)
@@ -445,6 +455,7 @@ def main():
     # cleanup
     se.files.close_data(data_file)
     se.files.close_out_files(rec_file, out_file)
+    log_summary()
 
 
 if __name__ == "__main__":
