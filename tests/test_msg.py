@@ -119,12 +119,13 @@ def new_reader(
     recfile: Any = None,
     *,
     state: dict[Any, Any] | None = None,
+    repair: tuple[Any, ...] = (),
     following: bool = False,
 ) -> se.msg.MsgReader:
     if state is None:
         state = {}
     return se.msg.MsgReader(
-        infile, recfile, run_mode(following=following), state
+        infile, recfile, run_mode(following=following), state, repair
     )
 
 
@@ -686,13 +687,16 @@ OUT_OF_RANGE_ERROR = (
 )
 
 
+@pytest.mark.parametrize(
+    ("index", "levels"), [(-1, ("crc",)), (0, ("length",))]
+)
 def test_all_the_values_out_of_range_of_a_repaired_frame_are_logged(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, index: int, levels: tuple[str]
 ) -> None:
     caplog.set_level(logging.ERROR, logger="se.msg")
-    rx = corrupt(inverter_frame(20000.0, vac=9000.0), -1, 0x01)
+    rx = corrupt(inverter_frame(20000.0, vac=9000.0), index, 0x01)
 
-    assert se.msg.parse_msg(rx, CRC_ONLY) == NOTHING
+    assert se.msg.parse_msg(rx, levels) == NOTHING
 
     assert messages(caplog, logging.ERROR) == [OUT_OF_RANGE_ERROR]
 
@@ -705,9 +709,9 @@ def test_a_repair_with_values_out_of_range_is_counted_as_such() -> None:
     assert se.msg.TALLY.take_summary() == (
         logging.ERROR,
         (
-            "1 messages rejected (0 look repairable with -R crc, 0 with -R "
-            "data), 0 repaired at level crc, 0 at level data, 1 with "
-            "values out of range"
+            "1 messages rejected (0 look repairable with -R crc, 0 with -R data, "
+            "0 with -R length), 0 repaired at level crc, 0 at level data, "
+            "0 at level length, 1 with values out of range"
         ),
     )
 
@@ -827,6 +831,19 @@ def test_a_frame_with_trailing_bytes_is_not_repaired_in_its_data() -> None:
     rx = corrupt(frame(1, bytes(range(4))), 20, 0x01) + b"\x00"
 
     assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == NOTHING
+
+
+@pytest.mark.parametrize("msg", DATA_FRAMES)
+def test_a_length_field_is_repaired_only_with_the_length_level(
+    msg: bytes,
+) -> None:
+    expected = se.msg.parse_msg(msg)
+    for index in range(4):
+        for bit in range(8):
+            rx = corrupt(msg, index, 1 << bit)
+            assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == expected
+            assert se.msg.parse_msg(rx, DATA_ONLY) == NOTHING
+            assert se.msg.parse_msg(rx, CRC_ONLY) == NOTHING
 
 
 # --- saying when a frame looks repairable ------------------------------------
@@ -1097,7 +1114,7 @@ def test_read_msg_returns_what_is_left_of_a_truncated_message(
 
 
 @pytest.mark.parametrize("source", SOURCES)
-def test_read_msg_rejects_a_bad_inverse_length(
+def test_read_msg_rejects_a_bad_inverse_length_that_looks_repairable(
     caplog: pytest.LogCaptureFixture, source: Any
 ) -> None:
     log_all(caplog, logging.ERROR)
@@ -1106,7 +1123,10 @@ def test_read_msg_rejects_a_bad_inverse_length(
 
     assert read_all(reader) == [(b"", False), (EMPTY, False), (b"", True)]
     (logged,) = messages(caplog, logging.ERROR)
-    assert logged == inverse_mismatch(damaged)
+    assert logged == (
+        inverse_mismatch(damaged)
+        + ", looks repairable with -R length: length 3"
+    )
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -1387,10 +1407,14 @@ def test_read_msg_logs_the_message_but_not_empty_ones(
 
 # --- the framer, without files -----------------------------------------------
 
+LENGTH_ONLY_REPAIR = ("length",)
 
-def feed_in_pieces(stream: bytes, size: int) -> list[bytes]:
+
+def feed_in_pieces(
+    stream: bytes, size: int, repair: tuple[Any, ...]
+) -> list[bytes]:
     """Return the frames of the stream, fed size bytes at a time."""
-    framer = se.msg.Framer()
+    framer = se.msg.Framer(repair)
     frames = []
     for start in range(0, len(stream), size):
         framer.feed(stream[start : start + size])
@@ -1406,67 +1430,80 @@ FRAMER_STREAMS = [
     pytest.param(
         MAGIC + GOOD + EMPTY + MAGIC + frame(3, b"\x09"),
         [GOOD, EMPTY, frame(3, b"\x09")],
+        (),
         id="clean-telegram",
     ),
     pytest.param(
         MAGIC + MAGIC_IN_DATA + MAGIC + EMPTY,
         [MAGIC_IN_DATA, EMPTY],
+        (),
         id="magic-in-data",
     ),
     pytest.param(
         MAGIC + ACK_PAIR + MAGIC + EMPTY,
         [ACK_FIRST, ACK_SECOND, EMPTY],
+        (),
         id="frame-without-magic",
     ),
-    pytest.param(b"junk" + MAGIC + GOOD, [GOOD], id="junk-before-magic"),
+    pytest.param(b"junk" + MAGIC + GOOD, [GOOD], (), id="junk-before-magic"),
     pytest.param(
         MAGIC + MAGIC + GOOD + MAGIC + EMPTY,
         [GOOD, EMPTY],
+        (),
         id="repeated-magic",
     ),
     pytest.param(
         MAGIC + GOOD[:17] + GOOD[18:] + MAGIC + EMPTY,
         [LOST_BYTE, EMPTY],
+        (),
         id="lost-byte",
     ),
     pytest.param(
         MAGIC + corrupt(GOOD, -1, 0x03) + MAGIC + GOOD,
         [corrupt(GOOD, -1, 0x03), GOOD],
+        (),
         id="bad-checksum",
     ),
     pytest.param(
         MAGIC + corrupt(GOOD, 0, 0x01) + MAGIC + EMPTY,
-        [b"", EMPTY],
+        [GOOD, EMPTY],
+        LENGTH_ONLY_REPAIR,
         id="damaged-length",
     ),
     pytest.param(
         MAGIC + GOOD + corrupt(GOOD, 0, 0x01) + MAGIC + EMPTY,
-        [GOOD, EMPTY],
-        id="damaged-length-after-a-frame",
+        [GOOD, GOOD, EMPTY],
+        LENGTH_ONLY_REPAIR,
+        id="damaged-length-after-usable-frame",
     ),
     pytest.param(
         MAGIC + GOOD[:-3],
         [GOOD[:-3]],
+        (),
         id="truncated-first-frame",
     ),
     pytest.param(
         MAGIC + GOOD + GOOD[:-3],
         [GOOD],
+        (),
         id="truncated-last-frame",
     ),
 ]
 
 
-@pytest.mark.parametrize(("stream", "expected"), FRAMER_STREAMS)
+@pytest.mark.parametrize(("stream", "expected", "repair"), FRAMER_STREAMS)
 def test_the_framer_gives_the_same_frames_however_the_bytes_arrive(
-    caplog: pytest.LogCaptureFixture, stream: bytes, expected: list[bytes]
+    caplog: pytest.LogCaptureFixture,
+    stream: bytes,
+    expected: list[bytes],
+    repair: tuple[Any, ...],
 ) -> None:
     log_all(caplog, DATA_LEVEL)
     runs = []
     for size in (len(stream), 1, 7):
         caplog.clear()
         se.msg.TALLY.take_summary()
-        frames = feed_in_pieces(stream, size)
+        frames = feed_in_pieces(stream, size, repair)
         runs.append(
             (
                 frames,
@@ -1478,6 +1515,70 @@ def test_the_framer_gives_the_same_frames_however_the_bytes_arrive(
     whole, *pieces = runs
     assert whole[0] == expected
     assert pieces == [whole, whole]
+
+
+def test_a_damaged_length_waits_for_the_longest_candidate_length_when_it_can() -> (
+    None
+):
+    rx = corrupt(GOOD, 0, 0x01)  # the longest length is 21, the frame's own
+    framer = se.msg.Framer(LENGTH_ONLY_REPAIR)
+    framer.feed(MAGIC + rx[:-1])
+
+    assert framer.next_frame() is None
+    assert framer.optional
+
+    framer.feed(rx[-1:])
+
+    assert framer.next_frame() == GOOD
+    assert not framer.optional
+
+
+def test_a_damaged_length_decides_with_the_bytes_there_when_starved() -> None:
+    rx = corrupt(GOOD, 0, 0x01)
+    framer = se.msg.Framer(LENGTH_ONLY_REPAIR)
+    framer.feed(MAGIC + rx[:-1])
+    assert framer.next_frame() is None
+    assert framer.optional
+
+    # the last byte did not arrive: the frame is rejected, not repaired
+    assert framer.next_frame(starved=True) == b""
+    assert not framer.optional
+    framer.feed(MAGIC + EMPTY)
+    assert framer.next_frame() == EMPTY
+
+
+def test_a_damaged_length_decides_with_the_bytes_there_at_the_end() -> None:
+    rx = corrupt(GOOD, 0, 0x01)
+    framer = se.msg.Framer(LENGTH_ONLY_REPAIR)
+    framer.feed(MAGIC + rx[:-1])
+    assert framer.next_frame() is None
+    assert framer.optional
+
+    # at the end of the input the bytes there are used, and it is rejected
+    assert framer.next_frame(eof=True) == b""
+    assert framer.next_frame(eof=True) is None
+    assert not framer.optional
+
+
+@pytest.mark.parametrize(
+    "stream",
+    [
+        pytest.param(b"junk", id="no-magic-number"),
+        pytest.param(MAGIC + GOOD[:10], id="header-cut-short"),
+        pytest.param(MAGIC + GOOD[:17], id="body-not-yet-read"),
+        pytest.param(MAGIC + GOOD + GOOD[:10], id="next-frame-not-yet-read"),
+    ],
+)
+def test_the_framer_is_not_optional_while_it_waits_for_needed_bytes(
+    stream: bytes,
+) -> None:
+    framer = se.msg.Framer(LENGTH_ONLY_REPAIR)
+    framer.feed(stream)
+
+    frames = [framer.next_frame(), framer.next_frame()]
+
+    assert frames in ([None, None], [GOOD, None])
+    assert not framer.optional
 
 
 def test_at_the_end_of_the_input_what_is_left_is_discarded_once(
@@ -1506,10 +1607,10 @@ def test_a_long_run_of_junk_gives_the_same_frames_fed_at_once_or_a_byte_at_a_tim
     stream = bytes(5000) + MAGIC + GOOD + MAGIC + EMPTY
 
     caplog.clear()
-    whole = feed_in_pieces(stream, len(stream))
+    whole = feed_in_pieces(stream, len(stream), ())
     whole_log = messages(caplog, DATA_LEVEL)
     caplog.clear()
-    one_at_a_time = feed_in_pieces(stream, 1)
+    one_at_a_time = feed_in_pieces(stream, 1, ())
 
     assert whole == [GOOD, EMPTY]
     assert one_at_a_time == whole
@@ -1544,11 +1645,11 @@ def test_junk_longer_than_a_block_is_discarded_in_blocks_and_counted_once(
     stream = bytes(150) + MAGIC + GOOD
 
     caplog.clear()
-    whole = feed_in_pieces(stream, len(stream))
+    whole = feed_in_pieces(stream, len(stream), ())
     whole_log = messages(caplog, DATA_LEVEL)
     whole_summary = se.msg.TALLY.take_summary()
     caplog.clear()
-    one_at_a_time = feed_in_pieces(stream, 1)
+    one_at_a_time = feed_in_pieces(stream, 1, ())
 
     assert whole == [GOOD]
     assert one_at_a_time == whole
@@ -1586,7 +1687,7 @@ def test_a_later_frame_cut_off_in_its_header_does_not_delay_the_next() -> None:
 
 def test_an_input_that_starts_with_a_frame_without_a_magic_number() -> None:
     # as when the reading starts halfway a telegram
-    assert feed_in_pieces(GOOD + MAGIC + EMPTY, 7) == [EMPTY]
+    assert feed_in_pieces(GOOD + MAGIC + EMPTY, 7, ()) == [EMPTY]
 
 
 def test_the_bytes_of_a_frame_that_was_returned_are_not_counted_again(
@@ -1646,9 +1747,521 @@ def test_each_run_of_junk_is_counted_once(
 ) -> None:
     monkeypatch.setattr(se.msg, "JUNK_BLOCK", block)
 
-    feed_in_pieces(stream, len(stream))
+    feed_in_pieces(stream, len(stream), ())
 
     assert se.msg.TALLY.rejected == rejected
+
+
+# --- repairing a damaged length ----------------------------------------------
+
+LENGTH_ONLY = ("length",)
+LENGTH_CRC = ("length", "crc")
+LENGTH_DATA = ("length", "data")
+DATA_FRAME = frame(1, bytes(range(64)))
+# the frames to damage: a recorded frame, and frames built from its fields
+LENGTH_FRAMES = [
+    pytest.param(GOOD, id="data"),
+    pytest.param(DATA_FRAME, id="long-data"),
+    pytest.param(REAL_FIRST, id="recorded"),
+]
+SINGLE_FLIPS = [
+    pytest.param([(index, 1 << bit)], id=f"byte{index}-bit{bit}")
+    for index in range(4)
+    for bit in range(8)
+]
+SEVERAL_FLIPS = [
+    pytest.param([(0, 0x03)], id="low-2-bits"),
+    pytest.param([(0, 0xFF)], id="low-byte"),
+    pytest.param([(1, 0x80), (0, 0x01)], id="high-and-low"),
+    pytest.param([(2, 0x0F)], id="inverse-low-4-bits"),
+    pytest.param([(2, 0xFF), (3, 0xFF)], id="inverse-all-bits"),
+]
+
+
+def damage(msg: bytes, flips: list[tuple[int, int]]) -> bytes:
+    for index, mask in flips:
+        msg = corrupt(msg, index, mask)
+    return msg
+
+
+def read_repaired(
+    infile: io.BytesIO, levels: tuple[Any, ...] = ()
+) -> list[tuple[bytes, bool]]:
+    return read_all(new_reader(infile, repair=levels))
+
+
+def ambiguous_frame() -> bytes:
+    """
+    Return a frame whose length and inverse length both fit its checksum.
+
+    The header gives the length 3, and the inverse of the length 7. The frame
+    of 3 bytes is a prefix of the frame of 7, with its checksum in the middle.
+    """
+    tail = struct.pack(">HLLH", 1, SRC, DST, FUNCTION)
+    head = b"\x01\x02\x03"
+    mid = head + struct.pack("<H", se.msg.calc_crc(tail + head)) + b"\x09\x09"
+    checksum = struct.pack("<H", se.msg.calc_crc(tail + mid))
+    header = struct.pack(
+        "<HHHLLH", 3, ~len(mid) & 0xFFFF, 1, SRC, DST, FUNCTION
+    )
+    return header + mid + checksum
+
+
+@pytest.mark.parametrize("msg", LENGTH_FRAMES)
+@pytest.mark.parametrize("flips", SINGLE_FLIPS + SEVERAL_FLIPS)
+def test_a_damaged_length_is_repaired(
+    caplog: pytest.LogCaptureFixture, msg: bytes, flips: list[tuple[int, int]]
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    rx = damage(msg, flips)
+
+    results = read_repaired(make_file(MAGIC + rx + MAGIC + EMPTY), LENGTH_ONLY)
+
+    assert results == [(msg, False), (EMPTY, False), (b"", True)]
+    (logged,) = messages(caplog, logging.WARNING)
+    assert logged.startswith("Repaired frame seq ")
+    assert "length to 0x" in logged
+
+
+def test_a_damaged_length_with_values_out_of_range_is_rejected(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = corrupt(OUT_OF_RANGE, 0, 0x01)
+
+    results = read_repaired(make_file(MAGIC + rx + MAGIC + EMPTY), LENGTH_ONLY)
+
+    assert results == [(b"", False), (EMPTY, False), (b"", True)]
+    assert "Repaired frame has values out of range" in caplog.text
+
+
+@pytest.mark.parametrize("msg", LENGTH_FRAMES)
+def test_both_lengths_wrong_is_not_repaired(
+    caplog: pytest.LogCaptureFixture, msg: bytes
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = damage(msg, [(0, 0x01), (2, 0x02)])
+
+    assert read_repaired(make_file(MAGIC + rx), LENGTH_ONLY) == [
+        (b"", False),
+        (b"", True),
+    ]
+
+    assert not messages(caplog, logging.WARNING)
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged == inverse_mismatch(rx)
+
+
+def test_both_lengths_wrong_in_a_message_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = damage(GOOD, [(0, 0x01), (2, 0x02)])
+
+    assert se.msg.parse_msg(rx, LENGTH_ONLY) == NOTHING
+
+    assert messages(caplog, logging.ERROR) == [inverse_mismatch(rx)]
+
+
+def test_a_damaged_length_is_repaired_only_if_the_message_ends_with_it() -> (
+    None
+):
+    rx = corrupt(GOOD, 0, 0x01)
+
+    assert se.msg.parse_msg(rx, LENGTH_ONLY) == se.msg.parse_msg(GOOD)
+    assert se.msg.parse_msg(rx + b"\x00", LENGTH_ONLY) == NOTHING
+
+
+def test_the_repair_of_a_length_is_logged_with_what_was_received(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    rx = corrupt(frame(0xFFFE, b"\x01\x02\x03"), 0, 0x01)
+
+    se.msg.parse_msg(rx, LENGTH_ONLY)
+
+    assert messages(caplog, logging.WARNING) == [
+        (
+            "Repaired frame seq 65534 length to 0x0003, received as 0x0002 "
+            "and inverse 0xfffc"
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("msg", "levels", "usable"),
+    [
+        pytest.param(GOOD, (), True, id="valid"),
+        pytest.param(GOOD[:-1], (), False, id="cut-short"),
+        pytest.param(GOOD + b"\x00", (), False, id="extra-byte"),
+        pytest.param(corrupt(GOOD, 0, 0x01), LENGTH_ONLY, False, id="length"),
+        pytest.param(corrupt(GOOD, -1, 0x01), (), False, id="crc-off"),
+        pytest.param(corrupt(GOOD, -1, 0x01), CRC_ONLY, True, id="crc-on"),
+        pytest.param(corrupt(GOOD, 17, 0x04), CRC_ONLY, False, id="data-off"),
+        pytest.param(corrupt(GOOD, 17, 0x04), DATA_ONLY, True, id="data-on"),
+        pytest.param(
+            corrupt(IN_RANGE, -1, 0x01), CRC_ONLY, True, id="in-range"
+        ),
+        pytest.param(
+            corrupt(OUT_OF_RANGE, -1, 0x01), CRC_ONLY, False, id="out-of-range"
+        ),
+    ],
+)
+def test_a_frame_is_usable_when_it_is_accepted(
+    msg: bytes, levels: tuple[Any, ...], *, usable: bool
+) -> None:
+    assert se.msg.usable_frame(msg, levels) == usable
+
+
+def test_a_length_with_a_data_bit_wrong_looks_repairable_alone(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = damage(DATA_FRAME, [(0, 0x01), (20, 0x04)])
+
+    assert read_repaired(make_file(MAGIC + rx), LENGTH_ONLY) == [
+        (b"", False),
+        (b"", True),
+    ]
+
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged.endswith(
+        ", looks repairable with -R length and -R data: length 64, "
+        "frame byte 20 bit 2"
+    )
+
+
+def test_a_length_with_a_data_bit_wrong_is_repaired_with_the_data_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    rx = damage(DATA_FRAME, [(0, 0x01), (20, 0x04)])
+
+    results = read_repaired(make_file(MAGIC + rx + MAGIC + EMPTY), LENGTH_DATA)
+
+    assert results == [(DATA_FRAME, False), (EMPTY, False), (b"", True)]
+    logged = messages(caplog, logging.WARNING)
+    assert len(logged) == 2
+    assert "frame byte 20 bit 2" in logged[0]
+    assert logged[1].startswith("Repaired frame seq 1 length to 0x0040")
+
+
+def test_a_length_with_a_checksum_bit_wrong_is_repaired_with_the_crc_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    rx = damage(GOOD, [(0, 0x01), (-1, 0x80)])
+
+    results = read_repaired(make_file(MAGIC + rx + MAGIC + EMPTY), LENGTH_CRC)
+
+    assert results == [(GOOD, False), (EMPTY, False), (b"", True)]
+    assert len(messages(caplog, logging.WARNING)) == 2
+
+
+def test_a_length_with_a_checksum_bit_wrong_looks_repairable_alone(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = damage(GOOD, [(0, 0x01), (-1, 0x80)])
+
+    assert read_repaired(make_file(MAGIC + rx), LENGTH_ONLY) == [
+        (b"", False),
+        (b"", True),
+    ]
+
+    (logged,) = messages(caplog, logging.ERROR)
+    assert "and -R crc: length 3, checksum bit 15 0->1" in logged
+
+
+def test_a_damaged_length_is_not_repaired_when_the_repair_is_not_enabled(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = corrupt(GOOD, 0, 0x01)
+
+    assert read_repaired(make_file(MAGIC + rx)) == [(b"", False), (b"", True)]
+
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged == (
+        inverse_mismatch(rx) + ", looks repairable with -R length: length 3"
+    )
+
+
+@pytest.mark.parametrize("levels", [(), CRC_ONLY, DATA_ONLY])
+def test_a_damaged_length_is_not_repaired_without_the_length_level(
+    caplog: pytest.LogCaptureFixture, levels: tuple[Any, ...]
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    rx = corrupt(GOOD, 0, 0x01)
+
+    assert read_repaired(make_file(MAGIC + rx), levels) == [
+        (b"", False),
+        (b"", True),
+    ]
+
+    assert not messages(caplog, logging.WARNING)
+
+
+@pytest.mark.parametrize("gap", [b"", MAGIC], ids=["no-magic", "magic"])
+def test_the_bytes_after_a_repaired_frame_are_read_as_the_next_frame(
+    gap: bytes,
+) -> None:
+    rx = corrupt(GOOD, 0, 0x01)
+
+    results = read_repaired(make_file(MAGIC + rx + gap + EMPTY), LENGTH_ONLY)
+
+    assert results == [(GOOD, False), (EMPTY, False), (b"", True)]
+
+
+@pytest.mark.parametrize(
+    ("data_len", "repaired"),
+    [
+        pytest.param(4077, True, id="at-the-limit"),
+        pytest.param(4078, False, id="above"),
+    ],
+)
+def test_a_damaged_length_is_repaired_only_within_the_limit(
+    caplog: pytest.LogCaptureFixture, data_len: int, *, repaired: bool
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    msg = frame(1, bytes(data_len))
+    # the wrong length is above the limit, so only the true one is tried
+    rx = corrupt(msg, 1, 0x10)
+
+    result = read_repaired(make_file(MAGIC + rx), LENGTH_ONLY)[0]
+
+    assert (result == (msg, False)) == repaired
+    assert bool(messages(caplog, logging.WARNING)) == repaired
+
+
+def test_an_ambiguous_length_is_not_repaired(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="se.msg")
+    rx = ambiguous_frame()
+
+    assert read_repaired(make_file(MAGIC + rx), LENGTH_DATA) == [
+        (b"", False),
+        (b"", True),
+    ]
+
+    assert not messages(caplog, logging.WARNING)
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged.endswith(", ambiguous length, not repaired")
+
+
+def test_a_frame_cut_short_at_the_end_of_the_input_is_not_repaired() -> None:
+    rx = corrupt(GOOD, 0, 0x01)
+
+    results = read_repaired(make_file(MAGIC + rx[:20]), LENGTH_ONLY)
+
+    assert results == [(b"", False), (b"", True)]
+
+
+def test_a_damaged_length_waits_for_no_bytes_that_are_not_waiting() -> None:
+    # the longest length is 21, and only 4 bytes after the header have arrived
+    rx = corrupt(GOOD, 0, 0x01)
+    serial = SerialFake(MAGIC + rx[:20])
+
+    assert read_all(new_reader(serial, repair=LENGTH_ONLY)) == [
+        (b"", False),
+        (b"", True),
+    ]
+    # the first read takes what is waiting, and the last one finds no more
+    assert serial.asked == [len(MAGIC + rx[:20]), 1]
+
+
+def test_a_damaged_length_reads_the_bytes_that_are_waiting() -> None:
+    rx = corrupt(GOOD, 0, 0x01)
+    serial = SerialFake(MAGIC + rx + b"next")
+
+    results = read_all(new_reader(serial, repair=LENGTH_ONLY))
+
+    assert results == [(GOOD, False), (b"", True)]
+    assert serial.asked[0] == len(MAGIC + rx + b"next")
+
+
+def test_a_header_with_a_damaged_length_is_optional_to_complete() -> None:
+    # the header is all there is, and the line can stay quiet after it
+    framer = se.msg.Framer(LENGTH_ONLY)
+    framer.feed(MAGIC + corrupt(GOOD, 0, 0x01)[:16])
+
+    assert framer.next_frame() is None
+    assert framer.optional
+    assert framer.next_frame(starved=True) == b""
+
+
+def test_a_later_frame_with_a_damaged_length_is_given_up_when_starved() -> None:
+    framer = se.msg.Framer(LENGTH_ONLY)
+    framer.feed(MAGIC + GOOD + corrupt(GOOD, 0, 0x01)[:16])
+
+    assert framer.next_frame() == GOOD
+    assert framer.next_frame() is None
+    assert framer.optional
+    assert framer.next_frame(starved=True) is None
+    assert not framer.optional
+
+
+@pytest.mark.parametrize("telegram", [b"", GOOD], ids=["first", "later"])
+@pytest.mark.parametrize("bit", range(32))
+def test_a_damaged_length_is_repaired_when_the_line_is_quiet_after_it(
+    telegram: bytes, bit: int
+) -> None:
+    # half of these lengths are longer than the frame, so the bytes that they
+    # ask for never come
+    rx = corrupt(GOOD, bit // 8, 1 << (bit % 8))
+    serial = SerialFake(MAGIC + telegram + rx)
+
+    results = read_all(new_reader(serial, repair=LENGTH_ONLY))
+
+    assert b"".join(msg for (msg, _eof) in results) == telegram + GOOD
+
+
+# a later frame of a telegram, repaired only when the first frame was usable
+
+
+def test_a_damaged_length_in_a_later_frame_is_repaired(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    rx = corrupt(GOOD, 0, 0x01)
+
+    results = read_repaired(
+        make_file(MAGIC + GOOD + rx + MAGIC + EMPTY), LENGTH_ONLY
+    )
+
+    assert results == [
+        (GOOD, False),
+        (GOOD, False),
+        (EMPTY, False),
+        (b"", True),
+    ]
+    (logged,) = messages(caplog, logging.WARNING)
+    assert logged.startswith("Repaired frame seq 1 length to 0x0003")
+
+
+def test_a_damaged_length_is_repaired_after_a_repaired_frame() -> None:
+    rx = corrupt(GOOD, 0, 0x01)
+
+    results = read_repaired(make_file(MAGIC + rx + rx), LENGTH_ONLY)
+
+    assert results == [(GOOD, False), (GOOD, False), (b"", True)]
+
+
+def test_a_later_frame_is_repaired_at_the_end_of_the_input() -> None:
+    # the length received is longer than the bytes that are left
+    rx = corrupt(GOOD, 0, 0x04)
+
+    results = read_repaired(make_file(MAGIC + GOOD + rx), LENGTH_ONLY)
+
+    assert results == [(GOOD, False), (GOOD, False), (b"", True)]
+
+
+def test_a_damaged_length_in_a_later_frame_looks_repairable_and_is_discarded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    log_all(caplog, DATA_LEVEL)
+    rx = corrupt(GOOD, 0, 0x01)
+    se.msg.TALLY.take_summary()
+
+    results = read_repaired(make_file(MAGIC + GOOD + rx + MAGIC + EMPTY), ())
+
+    assert results == [(GOOD, False), (EMPTY, False), (b"", True)]
+    (logged,) = messages(caplog, logging.ERROR)
+    assert logged == (
+        inverse_mismatch(rx) + ", looks repairable with -R length: length 3"
+    )
+    assert "Discarding 21 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+    assert se.msg.TALLY.take_summary() == (
+        logging.ERROR,
+        (
+            "1 messages rejected (0 look repairable with -R crc, 0 with -R "
+            "data, 1 with -R length), 0 repaired at level crc, 0 at level "
+            "data, 0 at level length, 0 with values out of range"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("levels", "repaired"),
+    [
+        pytest.param(LENGTH_ONLY, False, id="first-frame-not-usable"),
+        pytest.param(LENGTH_CRC, True, id="first-frame-usable"),
+    ],
+)
+def test_a_later_frame_is_repaired_only_after_a_usable_first_frame(
+    caplog: pytest.LogCaptureFixture, levels: tuple[Any, ...], *, repaired: bool
+) -> None:
+    caplog.set_level(logging.WARNING, logger="se.msg")
+    # the first frame has one checksum bit wrong, usable only at level crc
+    first = damage(GOOD, [(-1, 0x80)])
+    rx = corrupt(GOOD, 0, 0x01)
+
+    results = read_repaired(
+        make_file(MAGIC + first + rx + MAGIC + EMPTY), levels
+    )
+
+    assert results[0] == (first, False)
+    if repaired:
+        assert results[1:] == [(GOOD, False), (EMPTY, False), (b"", True)]
+    else:
+        assert results[1:] == [(EMPTY, False), (b"", True)]
+    assert bool(messages(caplog, logging.WARNING)) == repaired
+
+
+def test_a_broken_first_frame_is_followed_by_no_repair_hint(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    log_all(caplog, DATA_LEVEL)
+    first = damage(GOOD, [(-1, 0x80), (-2, 0x01)])  # two checksum bits wrong
+    rx = corrupt(GOOD, 0, 0x01)
+
+    results = read_repaired(
+        make_file(MAGIC + first + rx + MAGIC + EMPTY), LENGTH_ONLY
+    )
+
+    assert results[1:] == [(EMPTY, False), (b"", True)]
+    assert "looks repairable" not in caplog.text
+    assert not messages(caplog, logging.WARNING)
+    assert "Discarding 42 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+def test_a_later_frame_that_is_not_explained_is_discarded_without_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    log_all(caplog, DATA_LEVEL)
+    junk = damage(GOOD, [(0, 0x01), (2, 0x02)])  # both lengths wrong
+
+    results = read_repaired(
+        make_file(MAGIC + GOOD + junk + MAGIC + EMPTY), LENGTH_ONLY
+    )
+
+    assert results == [(GOOD, False), (EMPTY, False), (b"", True)]
+    assert not messages(caplog, logging.ERROR)
+    assert "Discarding 21 bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+def test_the_tally_counts_the_length_repairs_and_looks() -> None:
+    se.msg.TALLY.take_summary()
+    rx = corrupt(GOOD, 0, 0x01)
+
+    read_repaired(make_file(MAGIC + rx), LENGTH_ONLY)
+    read_repaired(make_file(MAGIC + rx))
+
+    assert se.msg.TALLY.take_summary() == (
+        logging.ERROR,
+        (
+            "1 messages rejected (0 look repairable with -R crc, 0 with -R "
+            "data, 1 with -R length), 0 repaired at level crc, 0 at level "
+            "data, 1 at level length, 0 with values out of range"
+        ),
+    )
 
 
 # --- reading recordings ------------------------------------------------------
@@ -1963,8 +2576,9 @@ def test_the_tally_counts_rejected_and_repaired_messages() -> None:
     se.msg.parse_msg(data_flip, DATA_ONLY)
 
     expected = (
-        "2 messages rejected (1 look repairable with -R crc, 1 with -R data), "
-        "0 repaired at level crc, 1 at level data, 0 with values out of range"
+        "2 messages rejected (1 look repairable with -R crc, 1 with -R data, "
+        "0 with -R length), 0 repaired at level crc, 1 at level data, "
+        "0 at level length, 0 with values out of range"
     )
     assert se.msg.TALLY.take_summary() == (logging.ERROR, expected)
 
@@ -1979,10 +2593,22 @@ def test_the_tally_counts_every_message() -> None:
         logging.ERROR,
         (
             "4 messages rejected (2 look repairable with -R crc, 0 with -R "
-            "data), 2 repaired at level crc, 0 at level data, 2 with values "
-            "out of range"
+            "data, 0 with -R length), 2 repaired at level crc, 0 at level "
+            "data, 0 at level length, 2 with values out of range"
         ),
     )
+
+
+def test_junk_after_a_frame_with_values_out_of_range_is_counted() -> None:
+    # the length received is longer, so the next telegram is read with the
+    # frame, but none of it is part of the message that was rejected
+    rx = corrupt(OUT_OF_RANGE, 1, 0x01)
+    stream = MAGIC + rx + MAGIC + EMPTY + b"junk" + MAGIC + GOOD
+
+    results = read_repaired(make_file(stream), LENGTH_ONLY)
+
+    assert results == [(b"", False), (EMPTY, False), (GOOD, False), (b"", True)]
+    assert se.msg.TALLY.rejected == 2
 
 
 def test_a_summary_of_repairs_only_is_a_warning() -> None:
@@ -1991,8 +2617,9 @@ def test_a_summary_of_repairs_only_is_a_warning() -> None:
     se.msg.parse_msg(corrupt(GOOD, -1, 0x80), CRC_ONLY)
 
     expected = (
-        "0 messages rejected (0 look repairable with -R crc, 0 with -R data), "
-        "1 repaired at level crc, 0 at level data, 0 with values out of range"
+        "0 messages rejected (0 look repairable with -R crc, 0 with -R data, "
+        "0 with -R length), 1 repaired at level crc, 0 at level data, "
+        "0 at level length, 0 with values out of range"
     )
     assert se.msg.TALLY.take_summary() == (logging.WARNING, expected)
 
