@@ -198,6 +198,7 @@ def test_repair_help_says_what_each_level_repairs(get_args, capsys):
     help_text = " ".join(capsys.readouterr().out.split())
 
     assert "a bit of the header or data" in help_text
+    assert "length (a length field)" in help_text
     assert "is always logged" in help_text
 
 

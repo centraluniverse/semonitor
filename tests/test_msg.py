@@ -720,11 +720,14 @@ def test_a_frame_with_trailing_bytes_is_not_repaired_in_its_data():
 
 
 @pytest.mark.parametrize("msg", DATA_FRAMES)
-def test_a_length_field_is_not_repaired(msg):
+def test_a_length_field_is_repaired_only_with_the_length_level(msg):
+    expected = se.msg.parse_msg(msg)
     for index in range(4):
         for bit in range(8):
             rx = corrupt(msg, index, 1 << bit)
-            assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == NOTHING
+            assert se.msg.parse_msg(rx, se.msg.REPAIR_LEVELS) == expected
+            assert se.msg.parse_msg(rx, DATA_ONLY) == NOTHING
+            assert se.msg.parse_msg(rx, CRC_ONLY) == NOTHING
 
 
 # --- saying when a frame looks repairable ------------------------------------
@@ -766,7 +769,6 @@ def test_a_covered_bit_that_looks_repairable_is_named_with_the_data_level(
         pytest.param(
             corrupt(frame(1, bytes(4078)), 20, 1), id="over-the-limit"
         ),
-        pytest.param(corrupt(GOOD, 0, 0x01), id="length-field"),
     ],
 )
 def test_a_frame_that_is_not_repairable_has_no_hint(caplog, rx):

@@ -30,10 +30,11 @@ magic = b"\x12\x34\x56\x79"
 MAGIC_LEN = len(magic)
 MSG_HDR_LEN = 16
 CHECKSUM_LEN = 2
-# CRC repairs that can be enabled: "crc" repairs a bit of the checksum, "data" a
-# bit of the header or data, and implies "crc"
-REPAIR_LEVELS = ("crc", "data")
+# repairs that can be enabled: "crc" repairs a bit of the checksum, "data" a bit
+# of the header or data, and implies "crc", "length" a damaged length field
+REPAIR_LEVELS = ("crc", "data", "length")
 REPAIR_MAX_BITS = 32767  # CRC-16 0x8005 has distance 4 only up to this length
+REPAIR_MAX_LEN = REPAIR_MAX_BITS // 8  # the longest frame that is repaired
 
 
 class MsgHdr(NamedTuple):
@@ -54,13 +55,20 @@ class Seq:
     data_out = 0
 
 
-def read_msg(in_file, rec_file, mode, state):
+def read_msg(in_file, rec_file, mode, state, repair=()):
     """
     Read the next message from the input file.
 
     An RS232 frame is read as the magic number, header, data and checksum in
     turn. Any other input is read one byte at a time until the next magic
     number is found.
+
+    Args:
+        in_file: The input, a serial port or a file.
+        rec_file: The file to record the input to, or None.
+        mode: The run mode, see se.env.RunMode.
+        state: The state for the log, see se.logutils.set_state.
+        repair: The repair levels that are enabled, see validate_msg.
 
     Returns:
         A tuple (msg, eof), where msg is the message without its magic number
@@ -70,7 +78,7 @@ def read_msg(in_file, rec_file, mode, state):
     se.logutils.set_state(state, "serialType", mode.serial_type)
     Seq.data_in += 1
     if mode.serial_type == "2":
-        (msg, eof) = read_rs232_frame(in_file, rec_file, mode, state)
+        (msg, eof) = read_rs232_frame(in_file, rec_file, mode, state, repair)
     else:
         (msg, eof) = scan_msg(in_file, rec_file, mode, state)
     if len(msg) > 0:  # don't log zero length messages
@@ -78,13 +86,13 @@ def read_msg(in_file, rec_file, mode, state):
     return (msg, eof)
 
 
-def read_rs232_frame(in_file, rec_file, mode, state):
+def read_rs232_frame(in_file, rec_file, mode, state, repair=()):
     """
     Read an RS232 frame: the magic number, header, data and checksum.
 
     The bytes before the magic number are skipped, which also resyncs after
     a damaged frame. The data is only read once its length is confirmed by
-    its inverse length.
+    its inverse length, or repaired, see repair_length.
 
     A frame that directly follows a valid frame needs no magic number, so it
     is taken without one, when its bytes are already waiting.
@@ -119,11 +127,10 @@ def read_rs232_frame(in_file, rec_file, mode, state):
     )
     # the data length is only trusted when its inverse agrees with it
     if data_len != ~data_len_inv & 0xFFFF:
-        # the header may hold the magic number of the next frame, so it is
-        # pushed back as well, and the magic number search reads it again
-        _pushback[in_file] = msg + _pushback.get(in_file, b"")
-        reject_inverse(msg, data_len, data_len_inv)
-        return (b"", False)
+        read = functools.partial(
+            read_input, in_file, rec_file, mode=mode, state=state
+        )
+        return (repair_length(in_file, msg, read, repair), False)
     # read the data and checksum
     length = data_len + CHECKSUM_LEN
     msg += read_input(in_file, rec_file, length, mode, state)
@@ -195,8 +202,29 @@ def input_ready(in_file):
     return bool(ready)
 
 
+def bytes_waiting(in_file, length):
+    """
+    Return True if length bytes can be read without waiting for the input.
+
+    A serial port counts the bytes it reports as waiting, with the pushed back
+    bytes. Other inputs are checked as input_ready does.
+
+    Returns:
+        True if the read does not wait, False if it would.
+    """
+    if hasattr(in_file, "in_waiting"):  # a serial port
+        waiting = len(_pushback.get(in_file, b"")) + in_file.in_waiting
+        return waiting >= length
+    return input_ready(in_file)
+
+
 # bytes read ahead of the input, by input file, to be read again first
 _pushback = weakref.WeakKeyDictionary()
+
+
+def _push_back(in_file, data):
+    """Push back data, which is read before the bytes already pushed back."""
+    _pushback[in_file] = data + _pushback.get(in_file, b"")
 
 
 def read_input(in_file, rec_file, length, mode, state):
@@ -506,10 +534,10 @@ class Tally:
             return None
         text = (
             f"{rejected} messages rejected ({looks['crc']} look repairable "
-            f"with -R crc, {looks['data']} with -R data), "
-            f"{repaired['crc']} repaired at level crc, "
-            f"{repaired['data']} at level data, "
-            f"{implausible} with implausible values"
+            f"with -R crc, {looks['data']} with -R data, {looks['length']} "
+            f"with -R length), {repaired['crc']} repaired at level crc, "
+            f"{repaired['data']} at level data, {repaired['length']} at level "
+            f"length, {implausible} with implausible values"
         )
         return (
             logging.ERROR if rejected or implausible else logging.WARNING,
@@ -528,7 +556,7 @@ def parse_msg(msg, repair=()):
 
     Args:
         msg: The message, without its magic number.
-        repair: The CRC repair levels that are enabled, see validate_msg.
+        repair: The repair levels that are enabled, see validate_msg.
 
     Returns:
         A tuple (msgSeq, fromAddr, toAddr, function, data). All fields are
@@ -558,7 +586,7 @@ def reject_msg(msg, reason, *args):
     return (0, 0, 0, 0, b"")
 
 
-def reject_inverse(msg, data_len, data_len_inv):
+def reject_inverse(msg, data_len, data_len_inv, hint_text=""):
     """
     Reject a message whose data length does not match its inverse length.
 
@@ -568,10 +596,11 @@ def reject_inverse(msg, data_len, data_len_inv):
     return reject_msg(
         msg,
         "Data length 0x%04x doesn't match inverse length 0x%04x, "
-        "expected 0x%04x",
+        "expected 0x%04x%s",
         data_len,
         data_len_inv,
         ~data_len & 0xFFFF,
+        hint_text,
     )
 
 
@@ -739,6 +768,173 @@ def repair_frame(msg, fault, checksum, calcsum):
     return bytes(fixed)
 
 
+def length_fault(frame, length):
+    """
+    Check the checksum of the frame at the start of frame, read with length.
+
+    Returns:
+        A tuple (checksum, calcsum, fault), where fault is as for find_fault.
+    """
+    size = MSG_HDR_LEN + length + CHECKSUM_LEN
+    (checksum,) = struct.unpack_from("<H", frame, size - CHECKSUM_LEN)
+    (msg_seq, from_addr, to_addr, function) = struct.unpack_from(
+        "<HLLH", frame, 4
+    )
+    data = bytes(frame[MSG_HDR_LEN : size - CHECKSUM_LEN])
+    calcsum = calc_crc(
+        struct.pack(">HLLH", msg_seq, from_addr, to_addr, function) + data
+    )
+    return (checksum, calcsum, find_fault(checksum, calcsum, length, size))
+
+
+def length_candidates(msg):
+    """
+    Return the frame sizes that the header of msg gives, both ways.
+
+    The data length and its inverse each give a frame size, including the
+    header and checksum. Sizes longer than REPAIR_MAX_LEN are left out.
+
+    Returns:
+        The sorted list of the frame sizes, which is empty if none is repairable.
+    """
+    (data_len, data_len_inv) = struct.unpack_from("<HH", msg)
+    sizes = sorted(
+        {
+            MSG_HDR_LEN + n + CHECKSUM_LEN
+            for n in (data_len, ~data_len_inv & 0xFFFF)
+        }
+    )
+    return [size for size in sizes if size <= REPAIR_MAX_LEN]
+
+
+def explain(buf, open_ended):
+    """
+    Explain each length of the header of buf as the true length of the frame.
+
+    A length is explained when the frame it gives has a correct checksum, or
+    one bit wrong (see find_fault). The frame must fit in buf. When open_ended
+    is False, the frame must also end at the end of buf, as a message does.
+    This function reads nothing, and changes nothing.
+
+    Returns:
+        A list of (size, checksum, calcsum, fault), one for each explained
+        length, see length_fault.
+    """
+    found = []
+    for size in length_candidates(buf):
+        if size > len(buf) or (not open_ended and size != len(buf)):
+            continue
+        (checksum, calcsum, fault) = length_fault(
+            buf, size - MSG_HDR_LEN - CHECKSUM_LEN
+        )
+        if checksum == calcsum or fault is not None:
+            found.append((size, checksum, calcsum, fault))
+    return found
+
+
+def check_frame(buf, repair, open_ended):
+    """
+    Repair a frame whose length and inverse length disagree, or reject it.
+
+    Exactly one explained length must give the frame (see explain), else the
+    frame is ambiguous or unexplained and is rejected. A frame that is
+    explained only with a repair level that is not enabled in repair is
+    rejected with a hint, and counted as looking repairable. A repaired frame
+    must pass the value limits, see repaired_violations. A repaired frame is
+    logged at WARNING and counted.
+
+    Args:
+        buf: The header of the frame, followed by the bytes read after it.
+        repair: The repair levels that are enabled, see validate_msg.
+        open_ended: True if buf may hold bytes after the frame, False if the
+            frame must end at the end of buf.
+
+    Returns:
+        A tuple (frame, rest), where frame is the repaired frame, or None if
+        it was rejected, and rest is the bytes of buf after the frame that are
+        to be read again, or all of buf if it was rejected.
+    """
+    (data_len, data_len_inv) = struct.unpack_from("<HH", buf)
+    found = explain(buf, open_ended)
+    if len(found) != 1:
+        hint_text = ", ambiguous length, not repaired" if found else ""
+        reject_inverse(buf, data_len, data_len_inv, hint_text)
+        return (None, buf)
+    (size, checksum, calcsum, fault) = found[0]
+    length = size - MSG_HDR_LEN - CHECKSUM_LEN
+    levels = ("length",) if fault is None else ("length", fault.level)
+    if not all(_enabled(repair, level) for level in levels):
+        TALLY.add_looks("length")
+        names = " and ".join(f"-R {level}" for level in levels)
+        extra = "" if fault is None else f", {describe(fault)}"
+        reject_inverse(
+            buf,
+            data_len,
+            data_len_inv,
+            f", looks repairable with {names}: length {length}{extra}",
+        )
+        return (None, buf)
+    fixed = bytearray(buf[:size])
+    struct.pack_into("<HH", fixed, 0, length, ~length & 0xFFFF)
+    if fault is not None:  # the flip of the syndrome gives the checksum
+        fixed = bytearray(repair_frame(bytes(fixed), fault, checksum, calcsum))
+        if fault.frame_byte is None:  # the data is right, the checksum is not
+            struct.pack_into("<H", fixed, size - CHECKSUM_LEN, calcsum)
+    (function,) = struct.unpack_from("<H", fixed, MSG_HDR_LEN - 2)
+    violations = repaired_violations(
+        function, bytes(fixed[MSG_HDR_LEN : MSG_HDR_LEN + length])
+    )
+    if violations:
+        TALLY.add_implausible()
+        reject_msg(
+            bytes(fixed),
+            "Repaired frame has implausible values: %s",
+            ", ".join(f"{k} {i} {f}={v}" for k, i, f, v in violations),
+        )
+        return (None, buf[size:])
+    (msg_seq,) = struct.unpack_from("<H", buf, 4)
+    logger.warning(
+        "Repaired frame seq %d length to 0x%04x, received as 0x%04x and "
+        "inverse 0x%04x",
+        msg_seq,
+        length,
+        data_len,
+        data_len_inv,
+    )
+    TALLY.add_repaired("length")
+    return (bytes(fixed), buf[size:])
+
+
+def repair_length(in_file, msg, read, repair):
+    """
+    Repair the frame of a header whose length and inverse length disagree.
+
+    The bytes already waiting are read with read, for the longest length that
+    the header gives, and checked by check_frame. The bytes it does not use
+    are pushed back, to be read as the next frame. A frame that is repaired
+    needs no magic number after it, as the next frame may follow it at once.
+
+    Args:
+        in_file: The input, which the bytes are pushed back to.
+        msg: The header of the frame.
+        read: Reads the number of bytes given, see read_input.
+        repair: The repair levels that are enabled, see validate_msg.
+
+    Returns:
+        The repaired frame, or b"" if it was rejected.
+    """
+    buf = msg
+    sizes = length_candidates(msg)
+    if sizes and bytes_waiting(in_file, sizes[-1] - MSG_HDR_LEN):
+        buf = msg + read(sizes[-1] - MSG_HDR_LEN)
+    (frame, rest) = check_frame(buf, repair, open_ended=True)
+    _push_back(in_file, rest)
+    if frame is None:
+        return b""
+    _after_valid[in_file] = True
+    return frame
+
+
 def validate_msg(msg, repair=()):
     """
     Parse the header of a message and check its lengths and checksum.
@@ -750,7 +946,7 @@ def validate_msg(msg, repair=()):
 
     Args:
         msg: The message, without its magic number.
-        repair: The CRC repair levels that are enabled, see REPAIR_LEVELS.
+        repair: The repair levels that are enabled, see REPAIR_LEVELS.
 
     Returns:
         A tuple (msgSeq, fromAddr, toAddr, function, data), or the rejected
@@ -773,7 +969,10 @@ def validate_msg(msg, repair=()):
     )
     # data length must match inverse length, before the length is used
     if data_len != ~data_len_inv & 0xFFFF:
-        return reject_inverse(msg, data_len, data_len_inv)
+        (frame, _rest) = check_frame(msg, repair, open_ended=False)
+        if frame is None:
+            return (0, 0, 0, 0, b"")
+        return validate_msg(frame, repair)
     # header + data + checksum can't be longer than the message
     if MSG_HDR_LEN + data_len + CHECKSUM_LEN > len(msg):
         return reject_msg(
