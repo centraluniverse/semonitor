@@ -121,9 +121,13 @@ def read_data(args, mode, state, files):
     eof = False
     if mode.passive_mode:
         # skip data until the start of the first complete message
-        (msg, eof) = se.msg.read_msg(files.data, files.rec, mode, state)
+        (msg, eof) = se.msg.read_msg(
+            files.data, files.rec, mode, state, args.repair
+        )
     while not eof:
-        (msg, eof) = se.msg.read_msg(files.data, files.rec, mode, state)
+        (msg, eof) = se.msg.read_msg(
+            files.data, files.rec, mode, state, args.repair
+        )
         if eof:  # end of file
             logger.info("End of file")
         if msg == b"\x00" * len(msg):  # ignore messages containing all zeros
@@ -306,7 +310,9 @@ def do_commands(args, mode, state, files):
             # grant control of the bus to the slave
             master_grant(state, files.data, files.rec, args.slaves[0])
         # wait for the response to the command
-        (msg, _eof) = se.msg.read_msg(files.data, files.rec, mode, state)
+        (msg, _eof) = se.msg.read_msg(
+            files.data, files.rec, mode, state, args.repair
+        )
         (_msg_seq, _from_addr, _to_addr, response, data) = se.msg.parse_msg(
             msg, args.repair
         )
