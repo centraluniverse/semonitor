@@ -42,10 +42,15 @@ MASTER_ADDR = 0xFFFFFFFE
 SEQ_FILE_NAME = "seseq.dat"
 SEQ_NUMBER_MAX = 0xFFFF
 MAX_TIME_SKEW = 300
+# NACKs to an inverter before its next frame out of range is ACKed and dropped,
+# whatever the frames: a bound that no order of frames can get around
+MAX_NACKS = 3
 
 # global variables
 thread_lock = threading.Lock()  # lock to synchronize reads and writes
 master_event = threading.Event()  # event to signal RS485 master release
+# source address: NACKs since its last frame out of range was ACKed
+nacks: dict[int, int] = {}
 # inverter clock minus ours, None if unknown
 inverter_skew: dict[str, float | None] = {"seconds": None}
 
@@ -57,6 +62,8 @@ class Files:
     data: DataFile  # the serial device or file to read the data from
     out: BinaryIO | None  # the file to write the JSON to
     rec: BinaryIO | None  # the file to record the data to, if any
+    # the file to record the discarded frames to, if any
+    rej: BinaryIO | None = None
 
 
 def terminate(code: int = 0, msg: str | bytes = b"") -> NoReturn:
@@ -110,6 +117,69 @@ def check_time_skew() -> None:
         )
 
 
+def check_frame(
+    msg: bytes,
+    msg_data: dict[str, Any],
+    args: argparse.Namespace,
+    rej_file: BinaryIO | None,
+) -> bool:
+    """
+    Log the values of a performance data frame that are out of range (-P).
+
+    With --strict (-S), a frame with values out of range is discarded and
+    recorded to the rejects file, if any.
+
+    Returns:
+        True to pass the frame on, False if it is discarded.
+    """
+    errors, warnings = se.data.check_values(msg_data)
+    if warnings:
+        logger.warning(
+            "Values outside the usual range: %s, frame %s",
+            ", ".join(warnings),
+            msg.hex(),
+        )
+    if not errors:
+        return True
+    logger.error(
+        "Values out of range%s: %s, frame %s",
+        " (discarded)" if args.strict else "",
+        ", ".join(errors),
+        msg.hex(),
+    )
+    if not args.strict:
+        return True
+    if rej_file:
+        # the frame as received: the barker, then the message with its
+        # original CRC, so that it replays
+        se.msg.record_msg(se.msg.magic + msg, rej_file)
+    return False
+
+
+def nack_frame(source: int) -> bool:
+    """
+    Count a discarded frame of source, towards the NACKs it may get.
+
+    Up to MAX_NACKS times per source, after which one is ACKed and the count
+    starts again.
+
+    Returns:
+        True to NACK the frame, False to ACK it.
+    """
+    # neither frames in range nor other data reset the count: an inverter
+    # that interleaves them would otherwise be NACKed forever
+    if nacks.get(source, 0) >= MAX_NACKS:
+        logger.warning(
+            "%x NACKed %d times, frame acknowledged and discarded",
+            source,
+            MAX_NACKS,
+        )
+        nacks[source] = 0
+        return False
+    nacks[source] = nacks.get(source, 0) + 1
+    return True
+
+
 def read_data(
     args: argparse.Namespace, mode: RunMode, state: dict[str, Any], files: Files
 ) -> None:
@@ -154,7 +224,8 @@ def process_msg(
     Parse a received message and act on it.
 
     Performance data is written to the output file, and in master mode a reply
-    is sent when one is due.
+    is sent when one is due. Data with values out of range is logged as an
+    error, and discarded with --strict (see check_frame).
     """
     # parse the message
     (msg_seq, from_addr, to_addr, function, data) = se.msg.parse_msg(msg)
@@ -165,14 +236,18 @@ def process_msg(
             logger.data(line)
     else:
         msg_data = se.data.parse_data(function, data)
+        passed = True
         if (
             function == se.commands.PROT_CMD_SERVER_POST_DATA and data
         ):  # performance data
-            # write performance data to output file
-            se.data.write_data(msg_data, files.out)
-            get_inverter_time(msg_data)
+            passed = check_frame(msg, msg_data, args, files.rej)
+            if passed:
+                se.data.write_data(msg_data, files.out)
+                get_inverter_time(msg_data)
         if mode.master_mode:  # send reply
-            (reply_function, reply_data) = master_reply(function, state)
+            (reply_function, reply_data) = master_reply(
+                function, state, nack=not passed and nack_frame(from_addr)
+            )
             if reply_function:
                 reply = se.msg.format_msg(
                     msg_seq, to_addr, from_addr, reply_function, reply_data
@@ -180,7 +255,9 @@ def process_msg(
                 se.msg.send_msg(files.data, reply, files.rec)
 
 
-def master_reply(function: int, state: dict[str, Any]) -> tuple[int, bytes]:
+def master_reply(
+    function: int, state: dict[str, Any], *, nack: bool = False
+) -> tuple[int, bytes]:
     """
     Return the RS485 master's reply to a message.
 
@@ -190,11 +267,15 @@ def master_reply(function: int, state: dict[str, Any]) -> tuple[int, bytes]:
     Args:
         function: The function of the message.
         state: The state variables, to log the master event in.
+        nack: Whether the data of the message was discarded, which is
+            answered with a NACK so the inverter can send it again.
 
     Returns:
         A tuple (function, data) of the reply. The function is b"" when no
         reply is needed.
     """
+    if nack and function == se.commands.PROT_CMD_SERVER_POST_DATA:
+        return (se.commands.PROT_RESP_NACK, b"")
     if function in (
         se.commands.PROT_CMD_SERVER_POST_DATA,
         se.commands.PROT_CMD_SERVER_GET_PRIVKEY,
@@ -431,6 +512,12 @@ def main() -> None:
     rec_file = se.files.open_out_file(
         args.record, "ab" if args.append else "wb"
     )
+    rej_file = None
+    if args.strict:
+        rej_file = se.files.open_out_file(
+            se.files.reject_name(args.record), "ab" if args.append else "wb"
+        )
+    se.data.set_limits(args.rated_power)
     if args.outfile == "stdout":
         out_file = sys.stdout.buffer
     else:
@@ -438,7 +525,7 @@ def main() -> None:
             args.outfile, "ab" if args.append else "wb"
         )
 
-    files = Files(data_file, out_file, rec_file)
+    files = Files(data_file, out_file, rec_file, rej_file)
 
     # figure out what to do based on the mode of operation
     if mode.passive_mode:  # only reading from file or serial device
@@ -465,7 +552,7 @@ def main() -> None:
 
     # cleanup
     se.files.close_data(data_file)
-    se.files.close_out_files(rec_file, out_file)
+    se.files.close_out_files(rec_file, out_file, rej_file)
 
 
 if __name__ == "__main__":

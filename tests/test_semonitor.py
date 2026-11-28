@@ -17,6 +17,7 @@ import serial.tools.list_ports
 
 import se.commands
 import se.data
+import se.dataparams
 import se.env
 import se.logutils
 import se.msg
@@ -170,18 +171,30 @@ def make_mode(**changes: Any) -> se.env.RunMode:
 def make_args(**changes: Any) -> SimpleNamespace:
     args = {
         "xerror": False,
+        "strict": False,
+        "rated_power": {},
         "commands": [],
         "slaves": [],
     }
     return SimpleNamespace(**{**args, **changes})
 
 
-def make_files() -> SimpleNamespace:
+def rejects(files: SimpleNamespace, args: SimpleNamespace) -> io.BytesIO | None:
+    """Set the limits for the rated power, as main does, return the rejects."""
+    se.data.set_limits(args.rated_power)
+    rejected: io.BytesIO | None = files.rejects
+    return rejected
+
+
+def make_files(sm: ModuleType | None = None) -> SimpleNamespace:
+    rej_rec = io.BytesIO()
     return SimpleNamespace(
         line=FakeLine(),
         rec=io.BytesIO(),
         out=io.BytesIO(),
         state={},
+        rej_rec=rej_rec,
+        rejects=rej_rec if sm else None,
     )
 
 
@@ -225,6 +238,19 @@ def function_of(msg: bytes) -> int | None:
     if len(msg) < HEADER.size:
         return None
     return fields(msg)[3]
+
+
+NACK = se.commands.PROT_RESP_NACK
+ACK = se.commands.PROT_RESP_ACK
+
+
+def replies(files: SimpleNamespace) -> list[int | None]:
+    """Return the function of each message written to the line."""
+    return [
+        function_of(msg)
+        for msg in bytes(files.line.written).split(MAGIC)
+        if msg
+    ]
 
 
 def carries_data(msg: bytes) -> bool:
@@ -345,13 +371,15 @@ def process(
     msg: bytes,
     files: SimpleNamespace,
     mode: se.env.RunMode = MASTER_MODE,
+    **changes: Any,
 ) -> None:
+    args = make_args(**changes)
     sm.process_msg(
         msg,
-        make_args(),
+        args,
         mode,
         files.state,
-        sm.Files(files.line, files.out, files.rec),
+        sm.Files(files.line, files.out, files.rec, rejects(files, args)),
     )
 
 
@@ -361,11 +389,12 @@ def read(
     mode: se.env.RunMode = PASSIVE_MODE,
     **changes: Any,
 ) -> None:
+    args = make_args(**changes)
     sm.read_data(
-        make_args(**changes),
+        args,
         mode,
         files.state,
-        sm.Files(files.line, files.out, files.rec),
+        sm.Files(files.line, files.out, files.rec, rejects(files, args)),
     )
 
 
@@ -445,8 +474,8 @@ def sm() -> ModuleType:
 
 
 @pytest.fixture
-def files() -> SimpleNamespace:
-    return make_files()
+def files(sm: ModuleType) -> SimpleNamespace:
+    return make_files(sm)
 
 
 # --- terminate ---------------------------------------------------------------
@@ -806,6 +835,427 @@ def test_other_functions_are_not_answered(
 
     assert not files.line.written
     assert not sm.master_event.is_set()
+
+
+# --- process_msg: values out of range -----------------------------------------
+
+INVERTER_ID = 0x73124CBA
+# the values of an inverter, by index in INV_IN_FMT (see dataparams)
+INVERTER_VALUES = {2: 300, 3: 25.0, 4: 100.0, 6: 230.0, 7: 5.0, 8: 50.0}
+INVERTER_VALUES |= {11: 350.0, 18: 5000.0, 23: 1000.0}
+
+
+def inverter_record(
+    changes: dict[int, Any] | None = None, inv_id: int = INVERTER_ID
+) -> bytes:
+    values = [0 if c == "L" else 0.0 for c in se.dataparams.INV_IN_FMT[1:]]
+    for index, value in {**INVERTER_VALUES, **(changes or {})}.items():
+        values[index] = value
+    dev = struct.pack(se.dataparams.INV_IN_FMT, *values)
+    return struct.pack("<HLH", se.data.DEVICE_INVERTER, inv_id, len(dev)) + dev
+
+
+def inverter_post(changes: dict[int, Any] | None = None) -> bytes:
+    return frame(
+        se.commands.PROT_CMD_SERVER_POST_DATA, inverter_record(changes)
+    )
+
+
+# optimizers: the timestamp starts the body, Vmod is the first float after it
+STAMP = 1451651868
+GOOD_OPT = 0x00000A01  # parsed as "A01"
+BAD_OPT = 0x00000A02  # parsed as "A02"
+
+
+def optimizer_record(opt_id: int, vmod: float = 38.0) -> bytes:
+    body = struct.pack(
+        se.dataparams.OPT_IN_FMT,
+        STAMP,
+        0x73124CBA,
+        0,
+        1000,
+        vmod,
+        37.0,
+        8.5,
+        120.0,
+        40.0,
+    )
+    return struct.pack("<HLH", 0x0000, opt_id, len(body)) + body
+
+
+def opt_frame(*records: bytes) -> bytes:
+    return frame(se.commands.PROT_CMD_SERVER_POST_DATA, b"".join(records))
+
+
+def test_values_out_of_range_are_logged_as_an_error_and_passed_on(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.ERROR):  # the default level shows it
+        process(sm, msg, files)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.ERROR
+    assert "Values out of range: inverter 73124CBA Pmax=6.9513" in caplog.text
+    assert msg.hex() in caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written  # the ack, in master mode
+
+
+def test_strict_discards_values_out_of_range(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, strict=True)
+
+    assert "(discarded)" in caplog.text
+    assert files.out.getvalue() == b""
+    assert replies(files) == [NACK]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_unusual_values_are_logged_as_a_warning_and_never_discarded(
+    sm: ModuleType,
+    files: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    strict: bool,
+) -> None:
+    msg = inverter_post({8: 75.0})  # 75 Hz: outside 40..70, inside 0..110
+
+    with caplog.at_level(logging.WARNING):
+        process(sm, msg, files, strict=strict)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert (
+        "Values outside the usual range: inverter 73124CBA Freq=75.0"
+        in caplog.text
+    )
+    assert "discarded" not in caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written
+
+
+def test_strict_passes_values_in_range(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        process(sm, inverter_post(), files, strict=True)
+
+    assert not caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written
+
+
+RATED_5000 = {None: (5000.0, None)}
+
+
+def test_rated_power_logs_an_error_without_strict(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    msg = inverter_post({23: 6000.0})  # Pac 6 kW on a 5 kW unit
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, rated_power=RATED_5000)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.ERROR
+    assert "Values out of range: inverter 73124CBA Pac=6000.0" in caplog.text
+    assert "(discarded)" not in caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+
+
+def test_rated_power_with_strict_discards_the_frame(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    msg = inverter_post({23: 6000.0})
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, strict=True, rated_power=RATED_5000)
+
+    assert "Values out of range (discarded): inverter 73124CBA Pac=6000.0" in (
+        caplog.text
+    )
+    assert files.out.getvalue() == b""
+    assert replies(files) == [NACK]
+
+
+def test_the_same_frame_passes_without_rated_power(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        process(sm, inverter_post({23: 6000.0}), files, strict=True)
+
+    assert not caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+
+
+def test_a_discarded_frame_is_written_as_received(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    msg = inverter_post({23: 6000.0})  # Pac 6 kW on a 5 kW unit
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, strict=True, rated_power=RATED_5000)
+
+    # the barker, then the frame byte for byte, with its own CRC
+    assert files.rej_rec.getvalue() == MAGIC + msg
+    assert files.out.getvalue() == b""
+    assert replies(files) == [NACK]
+
+
+def test_a_frame_with_a_bad_record_is_written_whole(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    msg = opt_frame(
+        optimizer_record(GOOD_OPT, vmod=38.0),
+        optimizer_record(BAD_OPT, vmod=200.0),
+    )
+
+    process(sm, msg, files, strict=True)
+
+    assert files.rej_rec.getvalue() == MAGIC + msg
+    assert files.out.getvalue() == b""
+    assert replies(files) == [NACK]
+
+
+def test_a_resent_frame_is_written_again(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    msg = opt_frame(
+        optimizer_record(GOOD_OPT), optimizer_record(BAD_OPT, vmod=200.0)
+    )
+
+    process(sm, msg, files, strict=True)
+    process(sm, msg, files, strict=True)
+
+    assert files.rej_rec.getvalue() == (MAGIC + msg) * 2
+
+
+def test_a_discarded_frame_is_nacked_as_a_reply(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    msg = inverter_post({18: 6.9513e34})
+
+    process(sm, msg, files, strict=True)
+
+    (reply,) = bytes(files.line.written).split(MAGIC)[1:]
+    assert function_of(reply) == NACK
+    assert answers(msg, reply)
+
+
+def test_the_same_frame_is_nacked_up_to_max_then_acked(
+    sm: ModuleType, files: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.WARNING):
+        for _ in range(sm.MAX_NACKS + 1):
+            process(sm, msg, files, strict=True)
+
+    assert replies(files) == [NACK] * sm.MAX_NACKS + [ACK]
+    assert f"NACKed {sm.MAX_NACKS} times, frame acknowledged and discarded" in (
+        caplog.text
+    )
+    assert files.out.getvalue() == b""
+
+
+def test_the_count_starts_over_after_the_ack(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    msg = inverter_post({18: 6.9513e34})
+
+    for _ in range(sm.MAX_NACKS + 2):
+        process(sm, msg, files, strict=True)
+
+    assert replies(files) == [NACK] * sm.MAX_NACKS + [ACK, NACK]
+
+
+def test_a_resent_frame_with_a_new_sequence_number_is_the_same_frame(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    data = inverter_record({18: 6.9513e34})
+
+    for seq in range(1, sm.MAX_NACKS + 2):
+        process(sm, frame(POST_DATA, data, seq=seq), files, strict=True)
+
+    assert replies(files) == [NACK] * sm.MAX_NACKS + [ACK]
+
+
+def test_another_frame_out_of_range_does_not_reset_the_count(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    first = inverter_post({18: 6.9513e34})
+    second = inverter_post({18: 7.0e34})
+
+    for _ in range(sm.MAX_NACKS):
+        process(sm, first, files, strict=True)
+    process(sm, second, files, strict=True)
+
+    assert replies(files) == [NACK] * sm.MAX_NACKS + [ACK]
+
+
+def test_a_frame_in_range_does_not_reset_the_count(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    msg = inverter_post({18: 6.9513e34})
+
+    for _ in range(sm.MAX_NACKS):
+        process(sm, msg, files, strict=True)
+        process(sm, inverter_post(), files, strict=True)
+    process(sm, msg, files, strict=True)
+
+    assert replies(files) == [NACK, ACK] * sm.MAX_NACKS + [ACK]
+
+
+def test_each_inverter_has_its_own_count(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    data = inverter_record({18: 6.9513e34})
+
+    for _ in range(sm.MAX_NACKS):
+        process(sm, frame(POST_DATA, data), files, strict=True)
+    process(sm, frame(POST_DATA, data, source=SLAVE + 1), files, strict=True)
+    process(sm, frame(POST_DATA, data), files, strict=True)
+
+    assert replies(files) == [NACK] * (sm.MAX_NACKS + 1) + [ACK]
+
+
+def test_without_strict_a_frame_out_of_range_is_acked(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    process(sm, inverter_post({18: 6.9513e34}), files)
+
+    assert replies(files) == [ACK]
+
+
+@pytest.mark.parametrize(
+    "mode", [PASSIVE_MODE, LISTEN_MODE], ids=["passive", "not-master"]
+)
+def test_only_the_master_nacks(
+    sm: ModuleType,
+    files: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    mode: se.env.RunMode,
+) -> None:
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.WARNING):
+        for _ in range(sm.MAX_NACKS + 1):
+            process(sm, msg, files, mode, strict=True)
+
+    assert not files.line.written
+    assert "NACKed" not in caplog.text
+    assert files.out.getvalue() == b""
+
+
+@pytest.mark.parametrize(
+    "changes", [{}, {8: 75.0}], ids=["in-range", "warning-only"]
+)
+def test_frames_that_are_not_discarded_write_no_rejects(
+    sm: ModuleType, files: SimpleNamespace, changes: dict[int, Any]
+) -> None:
+    process(sm, inverter_post(changes), files, strict=True)
+
+    assert files.rej_rec.getvalue() == b""
+
+
+def test_without_strict_nothing_is_rejected(
+    sm: ModuleType, files: SimpleNamespace
+) -> None:
+    process(sm, inverter_post({23: 6000.0}), files, rated_power=RATED_5000)
+
+    assert files.rej_rec.getvalue() == b""
+
+
+def test_the_rej_rec_replays_to_the_same_error_without_strict(
+    run_semonitor: Callable[..., Any],
+) -> None:
+    msg = opt_frame(
+        optimizer_record(GOOD_OPT), optimizer_record(BAD_OPT, vmod=200.0)
+    )
+    Path("in.rec").write_bytes(MAGIC + msg)
+
+    run = run_semonitor("-x", "--strict", "-r", "out.rec", "in.rec")
+
+    assert run.returncode == 0
+    assert "(discarded)" in run.stderr
+    assert Path("out.rej.rec").read_bytes() == MAGIC + msg
+
+    replay = run_semonitor("-x", "out.rej.rec")
+
+    assert replay.returncode == 0
+    assert "(discarded)" not in replay.stderr
+    assert out_of_range_line(replay.stderr) == out_of_range_line(run.stderr)
+    assert "Values out of range: optimizer A02 Vmod=200.0" in replay.stderr
+    (line,) = replay.stdout.decode("latin-1").splitlines()
+    assert sorted(json.loads(line)["optimizers"]) == ["A01", "A02"]
+
+
+def out_of_range_line(stderr: str) -> str:
+    (line,) = [
+        text
+        for text in stderr.splitlines()
+        if text.startswith("Values out of range")
+    ]
+    return line.replace(" (discarded)", "")
+
+
+def test_rejects_replay_to_the_same_value_out_of_range(
+    run_semonitor: Callable[..., Any],
+) -> None:
+    msg = inverter_post({23: 6000.0})
+    Path("in.rec").write_bytes(MAGIC + msg)
+
+    run = run_semonitor(
+        "-x", "--strict", "--rated-power", "5000", "-r", "out.rec", "in.rec"
+    )
+
+    assert run.returncode == 0
+    assert Path("out.rej.rec").read_bytes() == MAGIC + msg
+
+    replay = run_semonitor("-x", "--rated-power", "5000", "out.rej.rec")
+
+    assert replay.returncode == 0
+    assert "Values out of range: inverter 73124CBA Pac=6000.0" in replay.stderr
+    assert "(discarded)" not in replay.stderr
+
+
+def test_the_o_file_never_gets_a_rejects_file(
+    run_semonitor: Callable[..., Any],
+) -> None:
+    Path("in.rec").write_bytes(MAGIC + inverter_post({23: 6000.0}))
+
+    run = run_semonitor(
+        "-x",
+        "--strict",
+        "--rated-power",
+        "5000",
+        "-r",
+        "out.rec",
+        "-o",
+        "out.json",
+        "in.rec",
+    )
+
+    assert "(discarded)" in run.stderr
+    assert sorted(p.name for p in Path().glob("*.rej*")) == ["out.rej.rec"]
+
+
+def test_strict_without_r_drops_the_frame_and_writes_no_rejects(
+    run_semonitor: Callable[..., Any],
+) -> None:
+    Path("in.rec").write_bytes(MAGIC + inverter_post({23: 6000.0}))
+
+    run = run_semonitor("-v", "--strict", "--rated-power", "5000", "in.rec")
+
+    assert "(discarded)" in run.stderr
+    assert run.stdout == b""
+    assert not list(Path().glob("*.rej*"))
 
 
 # --- read_data ----------------------------------------------------------------

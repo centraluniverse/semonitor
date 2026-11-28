@@ -4,6 +4,8 @@ SolarEdge performance data parameters.
 Layouts of the data of each device type, and their item names.
 """
 
+from typing import NamedTuple
+
 # event data interpretation
 # (the item of devData, by index, and what it means)
 #
@@ -317,3 +319,132 @@ OPT_OUT_FMT = ["%s", "%s", "%s", "%s", "%d", "%f", "%f", "%f", "%f", "%f"]
 #  Uptime of optimizer, 16 bit (s)
 #  DateTime, 32 bit (s)
 #
+
+# Limits of the values by physics and the protocol, at least the spec maximum.
+#
+# The firmware sends -FLT_MAX (C's name for the largest finite float32) for a
+# float field that has no value.
+FLOAT32_MAX = (2 - 2**-23) * 2**127
+NO_VALUE = -FLOAT32_MAX
+
+
+class Limit(NamedTuple):
+    """
+    The range of a field, and the NO_VALUE and NaN it may also hold.
+
+    Values outside lo..hi are errors. Values inside lo..hi but outside
+    warn_lo..warn_hi (if set) are warnings. no_value, if set, is always
+    accepted, and so is NaN if nan_ok.
+    """
+
+    lo: float
+    hi: float
+    warn_lo: float | None = None
+    warn_hi: float | None = None
+    no_value: float | None = None
+    # NaN is the NO_VALUE the decoder still turns into NaN, see PMAX_INVERTER
+    nan_ok: bool = False
+
+
+# --- General ---
+# Temperature (C), operating and storage ranges with headroom.
+TEMP = Limit(-60, 125)
+# Seconds since the inverter's previous report.
+REPORT_INTERVAL = Limit(0, 86400)
+
+# --- Energy ---
+# Energy produced today (Wh), 1-phase. Spec: 12.5 kW x 24 h = 300 kWh, ~1.1x.
+EDAY_INVERTER = Limit(0, 330_000)
+# Energy produced today (Wh), 3-phase. Spec: 120 kW x 24 h = 2.88 MWh, ~1.1x.
+EDAY_INVERTER3 = Limit(0, 3_200_000)
+# Energy produced today (Wh), optimizer. Spec: 16 kWh.
+EDAY_OPTIMIZER = Limit(0, 16_000)
+
+# --- AC side ---
+# AC volts, 1-phase. Spec: 264 V max, ~1.1x.
+VAC_INVERTER = Limit(0, 300)
+# AC volts, 3-phase, line to neutral (230 V on a 400 V grid). Spec: 277 V on a
+# 480 V grid, +10%, ~1.1x.
+VAC_INVERTER3 = Limit(0, 330)
+
+# AC amps, 1-phase. Spec: 106 A in backup operation for Home Hub, ~1.1x.
+IAC_INVERTER = Limit(0, 120)
+# AC amps, 3-phase, per phase. Spec: 145 A per phase, ~1.1x.
+IAC_INVERTER3 = Limit(0, 160)
+# Frequency (Hz). Firmware accepts 0..100 Hz for its own freq parameters; grid
+# trips are country configurable. 0 can be a legit "no grid" reading, so
+# outside 40..70 Hz it only warns.
+FREQ = Limit(0, 110, warn_lo=40, warn_hi=70)
+# Power factor, -1..1 by definition.
+COSPHI = Limit(-1, 1, no_value=NO_VALUE)
+
+# --- Power ---
+# AC power (W), 1-phase. Negative while an AC battery charges.
+PAC_INVERTER = Limit(-14_000, 14_000)
+# Max power (W), 1-phase. The firmware sends NO_VALUE when unset.
+# We currently translate NO_VALUE to NaN.
+PMAX_INVERTER = Limit(0, 14_000, nan_ok=True)
+# Average AC power (W) over the interval, Eac / Interval (see check_values).
+PAVG_INVERTER = PAC_INVERTER
+# Average AC power (W), 3-phase. Spec: 120 kW, ~1.1x.
+PAVG_INVERTER3 = Limit(-132_000, 132_000)
+# Apparent AC power (VA), 3-phase, the sum of Vac * Iac of the phases (see
+# check_values). Spec: 120 kVA, ~1.1x.
+SAC_INVERTER3 = Limit(0, 132_000)
+
+# --- DC side, inverter ---
+# DC volts, 1-phase. Spec: 480 V max.
+VDC_INVERTER = Limit(0, 550, no_value=NO_VALUE)
+# DC volts, 3-phase. Spec: 1000 V max.
+VDC_INVERTER3 = Limit(0, 1100, no_value=NO_VALUE)
+
+# --- Optimizer module (panel) and output ---
+# Module (panel) volts. Spec: 125 V absolute max Voc.
+VMOD = Limit(0, 125)
+# Module (panel) amps. Module Isc up to 20 A on the S1000/S1200, ~1.1x.
+IMOD = Limit(0, 22)
+# Optimizer output volts. Spec: 80 V max, ~1.1x.
+VOPT = Limit(0, 90)
+
+# Limits of each field, by device kind (not per unit model)
+LIMITS: dict[str, dict[str, Limit]] = {
+    "inverter": {
+        "Interval": REPORT_INTERVAL,
+        "Temp": TEMP,
+        "Eday": EDAY_INVERTER,
+        "Vac": VAC_INVERTER,
+        "Iac": IAC_INVERTER,
+        "Freq": FREQ,
+        "Vdc": VDC_INVERTER,
+        "Pmax": PMAX_INVERTER,
+        "Pac": PAC_INVERTER,
+        "Pavg": PAVG_INVERTER,
+    },
+    "inverter3": {
+        "Interval": REPORT_INTERVAL,
+        "Temp": TEMP,
+        "Eday": EDAY_INVERTER3,
+        "Vac1": VAC_INVERTER3,
+        "Vac2": VAC_INVERTER3,
+        "Vac3": VAC_INVERTER3,
+        "Iac1": IAC_INVERTER3,
+        "Iac2": IAC_INVERTER3,
+        "Iac3": IAC_INVERTER3,
+        "Freq1": FREQ,
+        "Freq2": FREQ,
+        "Freq3": FREQ,
+        "Vdc": VDC_INVERTER3,
+        "CosPhi1": COSPHI,
+        "CosPhi2": COSPHI,
+        "CosPhi3": COSPHI,
+        "Pavg": PAVG_INVERTER3,
+        "Sac": SAC_INVERTER3,
+    },
+    "optimizer": {
+        "Vmod": VMOD,
+        "Vopt": VOPT,
+        "Imod": IMOD,
+        "Eday": EDAY_OPTIMIZER,
+        "Temp": TEMP,
+    },
+}

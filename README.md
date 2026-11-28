@@ -246,8 +246,12 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
     -m                   function as an RS485 master
     -o outfile           write performance data to the specified file in
                          JSON format (default: stdout)
+    -P [ID=]W[:OW],...   rated power in watts of the inverters[:optimizers],
+                         see below
     -r recfile           file to record all incoming and outgoing messages to
     -s inv[,inv,...]     comma delimited list of SolarEdge slave inverter IDs
+    -S                   drop frames with values out of range, see below
+                         (default: log an error and pass on)
     -t 2|4               data source type (2=RS232, 4=RS485)
     -v                   verbose output
     -x                   halt on data exception
@@ -291,6 +295,26 @@ the values 2 or 4 to specify whether it is connected to the RS232 or RS485 port.
 
 The `-c`, `-m`, and `-s` options are not valid if input is from a file or
 `stdin`.
+
+The `-P` option gives the rated AC power of the inverters in watts, which
+narrows the value limits to 1.1 times that power. For a single phase inverter
+this covers Pac, Pmax, Eday, the average power (Eac / Interval) and Iac (at
+183 V, the lowest grid voltage); for a three phase inverter Eday, the average
+power and the apparent power (the sum of Vac * Iac over the phases). So
+`-P 5000` puts a Pac above 5500 W out of range for every inverter, and
+`-P 71234CBA=3000:370,74321CBA=12500:440,5000:500` sets it per inverter ID,
+with the bare entry for all others. The optional `:OW` is the rated power of
+one optimizer and only narrows its Eday. As the data does not say which
+inverter an optimizer belongs to, the largest one applies to all, 500 W here.
+
+> **Note:** Do not give a unit with a backup output a rated power, its
+> motor-start current exceeds the narrowed Iac limit.
+
+Frames with values out of range are logged, and with `-S` dropped. With
+`-r NAME.EXT`, dropped frames also go to `NAME.rej.EXT` (`FILE.rej` without an
+extension), which replays as any recording. As the RS485 master (`-m`), a
+dropped frame is NACKed so the inverter sends it again; after 3 NACKs to an
+inverter its next dropped frame is ACKed, so the inverter moves on.
 
 The `-m` option is only valid if a serial port is specified, and one or more
 inverter IDs must be specified with the `-s` option. If this option is

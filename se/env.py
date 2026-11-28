@@ -8,15 +8,25 @@ the command line.
 import argparse
 import logging
 import logging.handlers
+import math
 import re
 import sys
-from typing import NamedTuple, NoReturn
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
 
 import serial.tools.list_ports
 
+import se.data
 import se.logutils
 
+if TYPE_CHECKING:
+    from se.data import RatedPower
+
+
 logger = logging.getLogger(__name__)
+
+# upper bounds (W) for -P: only typos and unit mix-ups are rejected
+MAX_RATED_POWER_INVERTER = 200000
+MAX_RATED_POWER_OPTIMIZER = 5000
 
 
 # run environment that is derived from the arguments that defines how the
@@ -89,6 +99,93 @@ def validated_slaves(slave_str: str) -> list[str]:
     return slaves
 
 
+def validated_watts(watts_str: str, max_watts: float, what: str) -> float:
+    """
+    Validate a power in watts.
+
+    Args:
+        watts_str: The power as the user gave it.
+        max_watts: The upper bound of the power, in watts.
+        what: What the power is, for the error message.
+
+    Returns:
+        The power, as a float: 0 < watts <= max_watts.
+
+    Raises:
+        argparse.ArgumentTypeError: If the power is not a number in range.
+    """
+    try:
+        watts = float(watts_str)
+    except ValueError:
+        watts = math.nan
+    if not (math.isfinite(watts) and 0 < watts <= max_watts):
+        msg = f"Invalid {what}: {watts_str} (watts, 0 < W <= {max_watts})"
+        raise argparse.ArgumentTypeError(msg)
+    return watts
+
+
+def validated_rated_power(rated_str: str) -> RatedPower:
+    """
+    Split and validate a list of rated powers, [ID=]WATTS[:OPTWATTS],...
+
+    Args:
+        rated_str: The comma-separated list of rated powers.
+
+    Returns:
+        A dict of the inverter ID, or None for all other inverters, to the
+        (watts, optimizer watts or None) of the inverter and its optimizers.
+
+    Raises:
+        argparse.ArgumentTypeError: If an entry is malformed or given twice.
+    """
+    rated: RatedPower = {}
+    for part in rated_str.split(","):
+        inv_id: str | None
+        inv_id, sep, power_str = part.rpartition("=")
+        if sep:
+            if not re.match(r"^[0-9a-fA-F]+$", inv_id):
+                msg = f"Invalid inverter ID: {inv_id}"
+                raise argparse.ArgumentTypeError(msg)
+            # the form the decoded frames carry, see parse_id
+            inv_id = se.data.parse_id(int(inv_id, 16))
+        else:
+            inv_id = None
+        watts_str, sep, opt_str = power_str.partition(":")
+        watts = validated_watts(
+            watts_str, MAX_RATED_POWER_INVERTER, "rated power"
+        )
+        opt_watts = None
+        if sep:
+            opt_watts = validated_watts(
+                opt_str, MAX_RATED_POWER_OPTIMIZER, "rated optimizer power"
+            )
+        if inv_id in rated:
+            msg = (
+                f"duplicate inverter ID: {inv_id}"
+                if inv_id is not None
+                else "only one bare rated power is allowed"
+            )
+            raise argparse.ArgumentTypeError(msg)
+        rated[inv_id] = (watts, opt_watts)
+    return rated
+
+
+class OnceAction(argparse.Action):
+    """An option that may be given only once."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        """Store the value, or report an error when the option was given."""
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"{option_string} may be given only once")
+        setattr(namespace, self.dest, values)
+
+
 # the parser of the command line
 def _make_parser() -> SeArgumentParser:
     """
@@ -146,6 +243,16 @@ def _make_parser() -> SeArgumentParser:
         help="Write performance data to the specified file in JSON format (default: stdout).",
     )
     parser.add_argument(
+        "-P",
+        "--rated-power",
+        dest="rated_power",
+        type=validated_rated_power,
+        action=OnceAction,
+        default=None,
+        metavar="[ID=]WATTS[:OPTWATTS],...",
+        help="rated power in watts, to narrow the value limits; ID=WATTS:OPTWATTS (e.g. 75123ABC=5000:440)",
+    )
+    parser.add_argument(
         "-r",
         dest="record",
         help="file to record all incoming and outgoing messages to",
@@ -156,6 +263,14 @@ def _make_parser() -> SeArgumentParser:
         type=validated_slaves,
         default=[],
         help="comma-delimited list of SolarEdge slave inverter IDs",
+    )
+    parser.add_argument(
+        "-S",
+        "--strict",
+        dest="strict",
+        action="store_true",
+        default=False,
+        help="discard data with values out of range (default: log an error and pass on)",
     )
     parser.add_argument(
         "-t",
@@ -311,6 +426,11 @@ def _log_arguments(args: argparse.Namespace) -> None:
             )
         if k == "slaves":
             value = ",".join(slave for slave in v)
+        if k == "rated_power":
+            value = ",".join(
+                (f"{i}=" if i else "") + (f"{w}" if ow is None else f"{w}:{ow}")
+                for i, (w, ow) in v.items()
+            )
         logger.info("%s: %s", k, value)
 
 
@@ -331,6 +451,8 @@ def get_args() -> tuple[argparse.Namespace, RunMode]:
     args = parser.parse_args()
     if not args.logfile:
         parser.error("The log destination must not be empty")
+    if args.rated_power is None:
+        args.rated_power = {}
     _configure_logging(args)
     serial_device = _is_serial_device(args)
     _validate_serial(parser, args, serial_device=serial_device)

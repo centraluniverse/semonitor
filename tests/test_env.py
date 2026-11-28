@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def entry(watts: float, opt_watts: float | None = None) -> tuple[Any, ...]:
+    """Return a rated power entry, as validated_rated_power makes them."""
+    return (watts, opt_watts)
+
+
 FILE_TIMESTAMP = r"[A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d"
 NO_SLAVES = "At least one slave address must be specified for master mode"
 ONE_SLAVE = "Exactly one slave address must be specified for command mode"
@@ -127,13 +132,165 @@ def test_defaults_without_arguments(get_args: Callable[..., Any]) -> None:
         "logfile": "stderr",
         "master": False,
         "outfile": "stdout",
+        "rated_power": {},
         "record": None,
         "slaves": [],
+        "strict": False,
         "type": None,
         "verbose": 0,
         "xerror": False,
     }
     assert mode == run_mode()
+
+
+def test_strict_is_stored(get_args: Callable[..., Any]) -> None:
+    args, _mode = get_args("--strict")
+
+    assert args.strict
+
+
+def test_strict_short_option_is_stored(get_args: Callable[..., Any]) -> None:
+    args, _mode = get_args("-S")
+
+    assert args.strict
+
+
+def test_strict_does_not_swallow_the_datasource(
+    get_args: Callable[..., Any],
+) -> None:
+    args, _mode = get_args("-S", "rec.bin")
+
+    assert args.strict
+    assert args.datasource == "rec.bin"
+
+
+def test_rated_power_is_empty_by_default(get_args: Callable[..., Any]) -> None:
+    args, _mode = get_args()
+
+    assert args.rated_power == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("5000", {None: entry(5000.0)}),
+        ("73124cba=5000", {"73124CBA": entry(5000.0)}),
+        ("0712abcd=5000", {"712ABCD": entry(5000.0)}),
+        ("73924CBA=5000", {"73124CBA": entry(5000.0)}),
+        ("5000.5", {None: entry(5000.5)}),
+        ("200000", {None: entry(200000.0)}),
+        ("1e3", {None: entry(1000.0)}),
+        (
+            "73124CBA=3000,7e1a0823=4000",
+            {"73124CBA": entry(3000.0), "7E1A0823": entry(4000.0)},
+        ),
+        (
+            "5000,73124CBA=3000",
+            {None: entry(5000.0), "73124CBA": entry(3000.0)},
+        ),
+        ("5000:440", {None: entry(5000.0, 440.0)}),
+        ("73124cba=5000:440", {"73124CBA": entry(5000.0, 440.0)}),
+        (
+            "73124CBA=5000:440,7E1A0823=100000",
+            {"73124CBA": entry(5000.0, 440.0), "7E1A0823": entry(100000.0)},
+        ),
+    ],
+)
+def test_rated_power_is_stored_per_inverter(
+    get_args: Callable[..., Any], value: str, expected: dict[Any, Any]
+) -> None:
+    args, _mode = get_args("--rated-power", value)
+
+    assert args.rated_power == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("0", "Invalid rated power: 0"),
+        ("-1", "Invalid rated power: -1"),
+        ("abc", "Invalid rated power: abc"),
+        ("nan", "Invalid rated power: nan"),
+        ("inf", "Invalid rated power: inf"),
+        ("200001", "Invalid rated power: 200001"),
+        ("73124CBA=0", "Invalid rated power: 0"),
+        ("73124CBA=", "Invalid rated power: "),
+        ("5000,", "Invalid rated power: "),
+        ("XYZ=5000", "Invalid inverter ID: XYZ"),
+        ("=5000", "Invalid inverter ID: "),
+        ("5000,73124CBA=abc", "Invalid rated power: abc"),
+        ("5000:", "Invalid rated optimizer power: "),
+        ("5000:0", "Invalid rated optimizer power: 0"),
+        ("5000:abc", "Invalid rated optimizer power: abc"),
+        ("5000:5001", "Invalid rated optimizer power: 5001"),
+        (":440", "Invalid rated power: "),
+    ],
+)
+def test_invalid_rated_power_is_rejected(
+    usage_error: Callable[..., Any], value: str, message: str
+) -> None:
+    err = usage_error("--rated-power", value)
+
+    assert message in err
+
+
+def test_a_repeated_inverter_is_a_usage_error(
+    usage_error: Callable[..., Any],
+) -> None:
+    err = usage_error("--rated-power", "73124cba=5000,73124CBA=6000")
+
+    assert "duplicate inverter ID: 73124CBA" in err
+
+
+def test_a_repeated_inverter_with_a_leading_zero_is_a_usage_error(
+    usage_error: Callable[..., Any],
+) -> None:
+    err = usage_error("--rated-power", "712abcd=5000,0712ABCD=6000")
+
+    assert "duplicate inverter ID: 712ABCD" in err
+
+
+def test_two_bare_rated_powers_are_a_usage_error(
+    usage_error: Callable[..., Any],
+) -> None:
+    err = usage_error("--rated-power", "5000,6000")
+
+    assert "only one bare rated power is allowed" in err
+
+
+def test_the_option_given_twice_is_a_usage_error(
+    usage_error: Callable[..., Any],
+) -> None:
+    err = usage_error("--rated-power", "5000", "--rated-power", "6000")
+
+    assert "--rated-power may be given only once" in err
+
+
+def test_the_short_option_is_the_same_as_the_long_one(
+    get_args: Callable[..., Any],
+) -> None:
+    short = get_args("-P", "73124CBA=5000:440")
+    long = get_args("--rated-power", "73124CBA=5000:440")
+
+    assert short[0].rated_power == long[0].rated_power
+
+
+def test_a_bare_rated_power_option_is_a_usage_error(
+    usage_error: Callable[..., Any],
+) -> None:
+    err = usage_error("--rated-power")
+
+    assert "expected one argument" in err
+
+
+def test_verbose_dumps_the_rated_power(
+    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    get_args("-v", "--rated-power", "73124CBA=5000:440,7E1A0823=100000")
+
+    assert "rated_power: 73124CBA=5000.0:440.0,7E1A0823=100000.0\n" in (
+        capsys.readouterr().err
+    )
 
 
 def test_plain_options_are_stored(get_args: Callable[..., Any]) -> None:
@@ -504,8 +661,10 @@ def test_verbose_dumps_the_default_arguments(
         "logfile: stderr\n"
         "master: False\n"
         "outfile: stdout\n"
+        "rated_power: \n"
         "record: None\n"
         "slaves: \n"
+        "strict: False\n"
         "type: None\n"
         "verbose: 1\n"
         "xerror: False\n"
@@ -517,7 +676,7 @@ def test_verbose_dumps_all_arguments_sorted_by_name(
 ) -> None:
     get_args(
         *("-a", "-b", 9600, "-c", "0a,l10/0b", "-f", "-o", "out.json"),
-        *("-r", "rec.bin", "-s", "7f", "-v", "-x", "-"),
+        *("-r", "rec.bin", "-s", "7f", "-v", "-x", "--strict", "-"),
     )
 
     assert capsys.readouterr().err == (
@@ -529,8 +688,10 @@ def test_verbose_dumps_all_arguments_sorted_by_name(
         "logfile: stderr\n"
         "master: False\n"
         "outfile: out.json\n"
+        "rated_power: \n"
         "record: rec.bin\n"
         "slaves: 7f\n"
+        "strict: True\n"
         "type: None\n"
         "verbose: 1\n"
         "xerror: True\n"
