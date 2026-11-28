@@ -15,6 +15,8 @@ import serial
 import serial.tools.list_ports
 
 import se.commands
+import se.data
+import se.dataparams
 import se.env
 import se.logutils
 import se.msg
@@ -161,6 +163,7 @@ def make_mode(**changes):
 def make_args(**changes):
     args = {
         "xerror": False,
+        "strict": False,
         "commands": [],
         "slaves": [],
     }
@@ -309,9 +312,10 @@ def fake_bus(sm, monkeypatch):
     return bus
 
 
-def process(sm, msg, files, mode=MASTER_MODE):
+def process(sm, msg, files, mode=MASTER_MODE, **changes):
     sm.process_msg(
         msg,
+        make_args(**changes),
         mode,
         files.state,
         sm.Files(files.line, files.rec, files.out),
@@ -701,6 +705,59 @@ def test_other_functions_are_not_answered(sm, files, req, _reply):
 
     assert not files.line.written
     assert not sm.master_event.is_set()
+
+
+# --- process_msg: implausible values -----------------------------------------
+
+INVERTER_ID = 0x73124CBA
+# the values of an inverter, by index in INV_IN_FMT (see dataparams)
+INVERTER_VALUES = {2: 300, 3: 25.0, 4: 100.0, 6: 230.0, 7: 5.0, 8: 50.0}
+INVERTER_VALUES |= {11: 350.0, 18: 5000.0, 23: 1000.0}
+
+
+def inverter_post(changes=None):
+    values = [0 if c == "L" else 0.0 for c in se.dataparams.INV_IN_FMT[1:]]
+    for index, value in {**INVERTER_VALUES, **(changes or {})}.items():
+        values[index] = value
+    dev = struct.pack(se.dataparams.INV_IN_FMT, *values)
+    header = struct.pack("<HLH", se.data.DEV_INVERTER, INVERTER_ID, len(dev))
+    return frame(se.commands.PROT_CMD_SERVER_POST_DATA, header + dev)
+
+
+def test_implausible_values_are_logged_as_an_error_and_passed_on(
+    sm, files, caplog
+):
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.ERROR):  # the default level shows it
+        process(sm, msg, files)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.ERROR
+    assert "Implausible values: inverter 73124CBA Pmax=6.9513" in caplog.text
+    assert msg.hex() in caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written  # the ack, in master mode
+
+
+def test_strict_discards_implausible_values(sm, files, caplog):
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, strict=True)
+
+    assert "(discarded)" in caplog.text
+    assert files.out.getvalue() == b""
+    assert not files.line.written
+
+
+def test_strict_passes_plausible_values(sm, files, caplog):
+    with caplog.at_level(logging.WARNING):
+        process(sm, inverter_post(), files, strict=True)
+
+    assert not caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written
 
 
 # --- read_data ----------------------------------------------------------------

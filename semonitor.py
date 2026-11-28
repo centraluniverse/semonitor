@@ -18,6 +18,7 @@ from pathlib import Path
 
 import se.commands
 import se.data
+import se.dataparams
 import se.env
 import se.files
 import se.logutils
@@ -123,7 +124,7 @@ def read_data(args, mode, state, files):
             with thread_lock:
                 se.logutils.set_state(state, "threadLock", value=True)
                 try:
-                    process_msg(msg, mode, state, files)
+                    process_msg(msg, args, mode, state, files)
                 except Exception as ex:
                     logger.info("Failed to parse message: %s", ex)
                     for line in se.logutils.format_data(msg):
@@ -133,7 +134,7 @@ def read_data(args, mode, state, files):
                 se.logutils.set_state(state, "threadLock", value=False)
 
 
-def process_msg(msg, mode, state, files):
+def process_msg(msg, args, mode, state, files):
     """
     Parse a received message and act on it.
 
@@ -152,6 +153,19 @@ def process_msg(msg, mode, state, files):
         if (
             function == se.commands.PROT_CMD_SERVER_POST_DATA and data
         ):  # performance data
+            violations = se.dataparams.check_values(msg_data)
+            if violations:
+                logger.error(
+                    "Implausible values%s: %s, frame %s",
+                    " (discarded)" if args.strict else "",
+                    ", ".join(
+                        f"{kind} {dev_id} {field}={value}"
+                        for (kind, dev_id, field, value) in violations
+                    ),
+                    msg.hex(),
+                )
+                if args.strict:
+                    return
             # write performance data to output file
             se.data.write_data(msg_data, files.out)
         if mode.master_mode:  # send reply

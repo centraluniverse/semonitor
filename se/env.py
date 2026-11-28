@@ -162,6 +162,14 @@ def _make_parser():
         help="comma-delimited list of SolarEdge slave inverter IDs",
     )
     parser.add_argument(
+        "-S",
+        "--strict",
+        dest="strict",
+        action="store_true",
+        default=False,
+        help="discard data with implausible values (default: log an error and pass on)",
+    )
+    parser.add_argument(
         "-t",
         dest="type",
         choices=["2", "4"],

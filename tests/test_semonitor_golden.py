@@ -19,6 +19,11 @@ def test_output_matches_the_golden_data(run_semonitor, golden, sample):
     assert Path("out.rec").read_bytes() == golden("rec", sample).read_bytes()
 
 
+def test_golden_data_has_no_implausible_values(run_semonitor, golden, sample):
+    result = run_semonitor("-v", "-x", golden("rec", sample))
+    assert "Implausible" not in result.stderr
+
+
 def test_output_defaults_to_stdout(run_semonitor, golden, sample):
     result = run_semonitor("-x", golden("rec", sample))
 
