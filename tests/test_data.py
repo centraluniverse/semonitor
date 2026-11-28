@@ -833,6 +833,26 @@ def test_write_data_writes_non_ascii_as_escapes_that_latin_1_can_hold():
     assert json.loads(out.getvalue()) == {"name": "\u00e9\u20ac"}
 
 
+# The target: a NaN (a value that is not reported) is written as JSON null, as
+# NaN is not valid JSON. Later NO_VALUE replaces the NaN inside; the output
+# stays null. Until then the NaN is written as is.
+# strict: an unexpected pass means the target is reached; drop the marker.
+@pytest.mark.xfail(reason="json.dumps writes NaN as is", strict=True)
+def test_write_data_writes_nan_as_null():
+    out = io.BytesIO()
+
+    se.data.writeData(
+        {"a": math.nan, "b": [1.5, math.nan], "c": {"d": math.nan}}, out
+    )
+
+    assert b"NaN" not in out.getvalue()
+    assert json.loads(out.getvalue()) == {
+        "a": None,
+        "b": [1.5, None],
+        "c": {"d": None},
+    }
+
+
 def test_write_data_flushes_the_file():
     raw = io.BytesIO()
     buffered = io.BufferedWriter(raw, buffer_size=io.DEFAULT_BUFFER_SIZE)
@@ -1108,3 +1128,465 @@ def restore_the_explorer(monkeypatch):
         explorer, "_itemNames", list(vars(explorer)["_itemNames"])
     )
     monkeypatch.setattr(explorer, "defn", list(vars(explorer)["defn"]))
+
+
+# --- sanity_check and build_limits --------------------------------------------
+
+sanity_check = se.data.sanity_check
+build_limits = se.data.build_limits
+INF = math.inf
+NAN = math.nan
+
+# The target: data.py hands on NO_VALUE as is, and Pmax accepts it, not NaN.
+# Until then data.py converts NO_VALUE to NaN, which Pmax accepts.
+# strict: an unexpected pass means the target is reached; drop the marker.
+TARGET_NO_NAN = pytest.mark.xfail(
+    reason="data.py still converts NO_VALUE to NaN", strict=True
+)
+
+
+def devices(kind, field, value):
+    """Return the decoded devices with one device of kind, holding the value."""
+    dev = {field: value}
+    if kind == "inverter3":
+        # 3 phase inverters are told apart by their Vac1 item
+        return {"inverters": {"1": {"Vac1": 230.0, field: value}}}
+    if kind == "optimizer":
+        return {"optimizers": {"1": dev}}
+    return {"inverters": {"1": dev}}
+
+
+def severities(msg_data, rated=None):
+    """Return the severity of each failure, in order."""
+    errors, warnings = sanity_check(msg_data, build_limits(rated))
+    return ["error"] * len(errors) + ["warning"] * len(warnings)
+
+
+def edge_cases():
+    for kind, rules in se.data.LIMITS.items():
+        for field, rule in rules.items():
+            if rule.warn_lo is None and rule.warn_hi is None:
+                for value in (rule.lo, rule.hi):
+                    yield pytest.param(
+                        kind, field, value, None, id=f"{kind}-{field}-{value}"
+                    )
+            for value in (rule.lo - 1, rule.hi + 1):
+                yield pytest.param(
+                    kind,
+                    field,
+                    value,
+                    rule.severity,
+                    id=f"{kind}-{field}-{value}",
+                )
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value", "severity"), list(edge_cases())
+)
+def test_each_limit_accepts_its_bounds_and_flags_the_values_past_them(
+    kind, field, value, severity
+):
+    expected = [severity] if severity else []
+
+    assert severities(devices(kind, field, value)) == expected
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value"),
+    [
+        pytest.param("inverter", "Vdc", se.data.NO_VALUE, id="float-vdc"),
+        pytest.param("inverter3", "Vdc", se.data.NO_VALUE, id="float-vdc-3ph"),
+        pytest.param(
+            "inverter3", "CosPhi1", se.data.NO_VALUE, id="float-power-factor"
+        ),
+        pytest.param(
+            "inverter", "Pmax", se.data.NO_VALUE, id="float-pmax",
+            marks=TARGET_NO_NAN,
+        ),
+        pytest.param(
+            "inverter3", "Pmax", se.data.NO_VALUE, id="float-pmax-3ph",
+            marks=TARGET_NO_NAN,
+        ),
+    ],
+)
+def test_no_value_is_accepted(kind, field, value):
+    assert sanity_check(devices(kind, field, value)) == ([], [])
+
+
+def test_no_value_is_minus_float32_max():
+    assert se.data.NO_VALUE == -3.4028234663852886e38
+    assert math.isfinite(se.data.NO_VALUE)
+    bits = struct.unpack("<I", struct.pack("<f", se.data.NO_VALUE))[0]
+    assert bits == 0xFF7FFFFF
+
+
+@pytest.mark.parametrize("value", [NAN, INF, -INF])
+def test_nan_and_inf_are_rejected_where_no_value_is_not_defined(value):
+    assert severities(devices("inverter", "Vac", value)) == ["error"]
+
+
+@TARGET_NO_NAN
+@pytest.mark.parametrize("kind", ["inverter", "inverter3"])
+def test_nan_is_rejected_in_a_field_that_accepts_no_value(kind):
+    assert severities(devices(kind, "Pmax", NAN)) == ["error"]
+
+
+@pytest.mark.parametrize("value", [INF, -INF])
+def test_inf_is_rejected_in_a_field_that_accepts_no_value(value):
+    assert severities(devices("inverter", "Pmax", value)) == ["error"]
+
+
+def test_no_value_is_rejected_in_a_field_without_it():
+    msg_data = devices("inverter", "Freq", se.data.NO_VALUE)
+
+    assert severities(msg_data) == ["error"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value", "severity"),
+    [
+        ("inverter", "Freq", 50.0, None),
+        ("inverter3", "Freq2", 60.0, None),
+        ("inverter", "Freq", 40.0, None),
+        ("inverter", "Freq", 70.0, None),
+        ("inverter", "Freq", 39.9, "warning"),
+        ("inverter3", "Freq3", 70.1, "warning"),
+        ("inverter", "Freq", 0, "warning"),
+        ("inverter", "Freq", 110, "warning"),
+        ("inverter", "Freq", 111, "error"),
+        ("inverter", "Freq", -1, "error"),
+    ],
+)
+def test_frequency_warns_outside_40_to_70_and_errors_outside_0_to_110(
+    kind, field, value, severity
+):
+    expected = [severity] if severity else []
+
+    assert severities(devices(kind, field, value)) == expected
+
+
+@pytest.mark.parametrize(
+    ("mode", "severity"),
+    [
+        (0, None),
+        (2, None),
+        (3, None),
+        (4, None),
+        (6, None),
+        (8, None),
+        (15, None),
+        (16, "warning"),
+        (-1, "warning"),
+        (NAN, "warning"),
+    ],
+)
+def test_mode_warns_outside_0_to_15_and_never_errors(mode, severity):
+    expected = [severity] if severity else []
+
+    assert severities(devices("inverter3", "mode", mode)) == expected
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value", "severity"),
+    [
+        ("inverter", "Pac", 14_000.0, None),
+        ("inverter", "Pac", -14_000.0, None),
+        ("inverter", "Pac", 14_001.0, "error"),
+        pytest.param(
+            "inverter", "Pmax", se.data.NO_VALUE, None, marks=TARGET_NO_NAN
+        ),
+        ("inverter", "Pmax", 14_001.0, "error"),
+        ("inverter3", "Pac", 132_000.0, None),
+        ("inverter3", "Pac", -132_000.0, None),
+        ("inverter3", "Pac", 132_001.0, "error"),
+        pytest.param(
+            "inverter3", "Pmax", se.data.NO_VALUE, None, marks=TARGET_NO_NAN
+        ),
+        ("inverter3", "Pmax", 132_001.0, "error"),
+    ],
+)
+def test_power_limits_apply_by_kind(kind, field, value, severity):
+    expected = [severity] if severity else []
+
+    assert severities(devices(kind, field, value)) == expected
+
+
+def test_a_typical_recorded_set_of_devices_passes():
+    typical = {
+        "inverters": {
+            "73124CBA": {
+                "Date": "2026-01-01",
+                "Time": "12:00:00",
+                "ID": "73124CBA",
+                "Uptime": 123456,
+                "Interval": 300,
+                "Temp": 35.5,
+                "Eday": 4000.0,
+                "Eac": 100.0,
+                "Vac": 230.0,
+                "Iac": 4.5,
+                "Freq": 50.0,
+                "Vdc": 350.0,
+                "Etot": 100000.0,
+                "Pmax": 5000.0,
+                "Pac": 1000.0,
+            },
+        },
+        "optimizers": {
+            "0A": {
+                "Vmod": 38.0,
+                "Vopt": 37.0,
+                "Imod": 8.5,
+                "Eday": 120.0,
+                "Temp": 40.0,
+                "Uptime": 1000,
+                "Inverter": "73124CBA",
+            },
+        },
+        "events": {"5": {"Type": 118, "Event1": 0}},
+    }
+
+    assert sanity_check(typical) == ([], [])
+
+
+def test_a_failure_names_the_kind_device_field_and_value():
+    result = sanity_check(devices("inverter", "Pmax", 6.9513e34))
+
+    assert result == (["inverter 1 Pmax=6.9513e+34"], [])
+
+
+def test_the_limits_depend_on_the_presence_of_vac1():
+    three_phase = {"inverters": {"1": {"Vac1": 230.0, "Pmax": 60000.0}}}
+    one_phase = {"inverters": {"1": {"Pmax": 60000.0}}}
+
+    assert sanity_check(three_phase) == ([], [])
+    assert sanity_check(one_phase) == (["inverter 1 Pmax=60000.0"], [])
+
+
+def test_each_device_is_judged_on_its_own():
+    msg_data = {
+        "inverters": {
+            "1": {"Vac1": 230.0, "mode": 4},
+            "2": {"Vac1": 230.0, "mode": 16},
+            "3": {"Pmax": 5000.0},
+        }
+    }
+
+    assert sanity_check(msg_data) == ([], ["inverter3 2 mode=16"])
+
+
+def test_events_and_other_devices_are_not_checked():
+    msg_data = {
+        "events": {"1": {"Type": 999, "Event1": -5}},
+        "other": {"Anything": NAN},
+    }
+
+    assert sanity_check(msg_data) == ([], [])
+
+
+def test_no_devices_pass():
+    assert sanity_check({"inverters": {}, "optimizers": {}}) == ([], [])
+
+
+# --- rated power -------------------------------------------------------
+
+RATED = 5000.0  # W, the rated AC power of one inverter
+R = se.data.Rated
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value", "expected"),
+    [
+        ("inverter", "Pac", 5500.0, []),
+        ("inverter", "Pac", -5500.0, []),
+        ("inverter", "Pac", 5500.5, ["error"]),
+        ("inverter", "Pac", -5500.5, ["error"]),
+        ("inverter3", "Pac", 5500.5, ["error"]),
+        ("inverter", "Pmax", 5500.0, []),
+        ("inverter", "Pmax", 5501.0, ["error"]),
+        ("inverter3", "Pmax", 5501.0, ["error"]),
+        ("inverter", "Eday", 132000.0, []),
+        ("inverter", "Eday", 132001.0, ["error"]),
+        ("inverter3", "Eday", 132001.0, ["error"]),
+        ("inverter", "Vac", 290.0, []),
+        ("inverter", "Vdc", 530.0, []),
+        ("inverter", "Freq", 50.0, []),
+    ],
+)
+def test_rated_power_scales_pac_pmax_and_eday(kind, field, value, expected):
+    msg_data = devices(kind, field, value)
+
+    assert severities(msg_data, {None: R(RATED)}) == expected
+
+
+def test_rated_iac_of_1_phase_is_scaled_at_the_lowest_grid_voltage():
+    edge = se.data.RATED_FACTOR * RATED / se.data.GRID_VMIN_1P
+    msg_data = devices("inverter", "Iac", edge)
+
+    assert sanity_check(msg_data, build_limits({None: R(RATED)})) == ([], [])
+    assert severities(
+        devices("inverter", "Iac", edge + 0.01), {None: R(RATED)}
+    ) == ["error"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value"),
+    [
+        ("inverter3", "Iac1", 150.0),  # would fail a 1-phase scaled limit
+        ("inverter3", "Iac3", 160.0),
+        ("optimizer", "Eday", 15000.0),
+        ("optimizer", "Imod", 20.0),
+    ],
+)
+def test_rated_power_does_not_scale_3_phase_iac_or_optimizers(
+    kind, field, value
+):
+    msg_data = devices(kind, field, value)
+
+    assert sanity_check(msg_data, build_limits({None: R(RATED)})) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value"),
+    [
+        ("inverter", "Pac", 14000.0),
+        ("inverter3", "Pac", 132000.0),
+        ("inverter3", "Pmax", 132000.0),
+        ("inverter3", "Eday", 3_200_000.0),
+    ],
+)
+def test_a_rated_power_never_loosens_the_absolute_limit(kind, field, value):
+    msg_data = devices(kind, field, value)
+
+    limits = build_limits({None: R(200_000.0)})
+    assert sanity_check(msg_data, limits) == ([], [])
+    assert severities(
+        devices(kind, field, value * 1.001), {None: R(200_000.0)}
+    ) == ["error"]
+
+
+def two_inverters(pac=6000.0):
+    dev = {"Pac": pac}
+    return {"inverters": {"73124CBA": dict(dev), "7F104920": dict(dev)}}
+
+
+@pytest.mark.parametrize(
+    ("rated", "errors"),
+    [
+        ({"73124CBA": R(5000.0)}, ["73124CBA"]),
+        ({None: R(5000.0)}, ["73124CBA", "7F104920"]),
+        ({"73124CBA": R(5000.0), None: R(8000.0)}, ["73124CBA"]),
+        ({"7F104920": R(5000.0), None: R(8000.0)}, ["7F104920"]),
+        ({"7F104920": R(8000.0)}, []),
+        ({}, []),
+        (None, []),
+    ],
+    ids=[
+        "own-id-only",
+        "default-for-all",
+        "own-id-beats-default",
+        "default-for-other",
+        "own-id-loosens-nothing",
+        "empty",
+        "none",
+    ],
+)
+def test_rated_power_is_picked_per_inverter_with_a_default(rated, errors):
+    found = sanity_check(two_inverters(), build_limits(rated))
+
+    assert found == ([f"inverter {i} Pac=6000.0" for i in errors], [])
+
+
+def test_no_rated_power_is_the_same_as_the_absolute_limits():
+    msg_data = two_inverters(pac=6000.0) | {
+        "optimizers": {"0A": {"Vmod": 38.0}}
+    }
+    absolute = sanity_check(msg_data)
+
+    assert sanity_check(msg_data, build_limits(None)) == absolute
+    assert sanity_check(msg_data, build_limits({})) == absolute
+
+
+# 440 W optimizer: Eday limit 1.1 x 440 x 24 h = 11616 Wh
+OPT_RATED = 440.0
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("Eday", 11616.0, []),
+        ("Eday", 11617.0, ["error"]),
+        ("Imod", 22.0, []),
+        ("Imod", 22.5, ["error"]),
+    ],
+)
+def test_rated_optimizer_power_scales_the_optimizer_eday(
+    field, value, expected
+):
+    msg_data = devices("optimizer", field, value)
+
+    assert severities(msg_data, {None: R(RATED, OPT_RATED)}) == expected
+
+
+def test_a_rated_optimizer_power_never_loosens_the_absolute_limit():
+    msg_data = devices("optimizer", "Eday", 16_000.0)
+
+    limits = build_limits({None: R(RATED, 5000.0)})
+    assert sanity_check(msg_data, limits) == ([], [])
+    assert severities(
+        devices("optimizer", "Eday", 16_001.0), {None: R(RATED, 5000.0)}
+    ) == ["error"]
+
+
+def test_optimizers_take_the_largest_rated_optimizer_power_of_all_entries():
+    rated = {"73124CBA": R(RATED, 300.0), None: R(RATED, 440.0)}
+
+    assert sanity_check(
+        devices("optimizer", "Eday", 11616.0), build_limits(rated)
+    ) == ([], [])
+    assert severities(
+        devices("optimizer", "Eday", 11617.0), rated
+    ) == ["error"]
+
+
+def test_a_rated_inverter_power_alone_leaves_the_optimizers_unscaled():
+    msg_data = devices("optimizer", "Eday", 15000.0)
+
+    assert sanity_check(msg_data, build_limits({None: R(RATED)})) == ([], [])
+
+
+def test_limits_without_a_rated_power_are_the_absolute_limits():
+    limits = build_limits()
+
+    assert limits == build_limits({})
+    assert limits.optimizer is se.data.LIMITS["optimizer"]
+    assert limits.inverters == {
+        None: {
+            "inverter": se.data.LIMITS["inverter"],
+            "inverter3": se.data.LIMITS["inverter3"],
+        }
+    }
+
+
+def test_limits_are_built_once_for_each_inverter_with_its_own_rated_power():
+    limits = build_limits({"73124CBA": R(5000.0), None: R(8000.0)})
+
+    assert set(limits.inverters) == {"73124CBA", None}
+    assert limits.inverters["73124CBA"]["inverter"]["Pac"].hi == pytest.approx(
+        5500.0
+    )
+    assert limits.inverters[None]["inverter"]["Pac"].hi == pytest.approx(8800.0)
+
+
+def test_errors_and_warnings_are_described_apart():
+    msg_data = {
+        "inverters": {
+            "1": {"Pac": 1e9, "Freq": 75.0, "Temp": 25.0},
+            "2": {"Temp": 500.0},
+        }
+    }
+
+    assert sanity_check(msg_data) == (
+        ["inverter 1 Pac=1000000000.0", "inverter 2 Temp=500.0"],
+        ["inverter 1 Freq=75.0"],
+    )

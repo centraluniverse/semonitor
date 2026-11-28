@@ -1,5 +1,6 @@
 # SolarEdge data interpretation
 
+import math
 import time
 import struct
 import json
@@ -9,6 +10,7 @@ import se.commands
 from se.dataparams import *
 from se.datadevices import ParseDevice, merge_update
 import codecs
+from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -306,3 +308,196 @@ def logDevice(devType, seType, seId, devLen, devData):
     logger.data("%s %s type: %04x len: %04x", devType, seId, seType, devLen)
     for k,v in devData.items():
         logger.data("    %s : %s", k, v)
+
+
+# Scaling of the limits by --rated-power (see _rated_limits).
+# Headroom of a scaled limit over the rated power.
+RATED_FACTOR = 1.1
+# Grid voltage (V) that turns the rated power into the highest 1-phase Iac: the
+# lowest voltage worldwide, as the current is highest there.
+GRID_VMIN_1P = 183
+
+
+def _rated_limits(dev_kind, watts):
+    """Return the limits of a device kind, tightened for a rated power.
+
+    For an inverter, Pac and Pmax follow the rated power; Eday follows it over
+    24 h; the 1-phase Iac follows it at the lowest grid voltage. The 3-phase
+    Iac is not scaled, as the grid voltage is not known. For an optimizer,
+    only Eday follows the rated power over 24 h; the other fields are not
+    scaled.
+
+    A backup-capable unit draws its locked-rotor current (up to 106 A on the
+    Home Hub) on motor starts, which the scaled 1-phase Iac limit flags: do not
+    give it a rated power, or accept that those frames are flagged.
+
+    Args:
+        dev_kind: "inverter", "inverter3" or "optimizer".
+        watts: The rated power of one device of dev_kind, in watts.
+
+    Returns:
+        A dict of field to Limit, as LIMITS[dev_kind] but tightened.
+    """
+    table = LIMITS[dev_kind]
+    max_w = RATED_FACTOR * watts
+    if dev_kind == "optimizer":
+        bounds = {"Eday": (None, max_w * 24)}
+    else:
+        bounds = {
+            "Pac": (-max_w, max_w),
+            "Pmax": (None, max_w),
+            "Eday": (None, max_w * 24),
+        }
+    if dev_kind == "inverter":
+        bounds["Iac"] = (None, max_w / GRID_VMIN_1P)
+    return {
+        field: _narrow_limit(rule, *bounds[field]) if field in bounds else rule
+        for field, rule in table.items()
+    }
+
+
+def _narrow_limit(rule, lo=None, hi=None):
+    """Return the Limit with lo and hi narrowed, never widened."""
+    new_lo = rule.lo if lo is None else max(rule.lo, lo)
+    new_hi = rule.hi if hi is None else min(rule.hi, hi)
+    return rule._replace(lo=new_lo, hi=new_hi)
+
+
+def _check_limit(value, rule):
+    """Return "error", "warning" or None (within the limit) for a value."""
+    if math.isnan(value):
+        return None if rule.nan_ok else rule.severity
+    if rule.no_value is not None and value == rule.no_value:
+        return None
+    if not rule.lo <= value <= rule.hi:
+        return rule.severity
+    if rule.warn_lo is not None and value < rule.warn_lo:
+        return "warning"
+    if rule.warn_hi is not None and value > rule.warn_hi:
+        return "warning"
+    return None
+
+
+class Limits(NamedTuple):
+    """
+    The limits to check the devices against, built once by build_limits.
+
+    inverters: Dict of inverter ID, or None for every other inverter, to a dict
+        of "inverter" and "inverter3" to the dict of field to Limit.
+    optimizer: The dict of field to Limit of every optimizer.
+    """
+
+    inverters: dict
+    optimizer: dict
+
+
+class Rated(NamedTuple):
+    """
+    The rated power of an inverter and of the optimizers (--rated-power).
+
+    inverter: The rated AC power of the inverter, in watts.
+    optimizer: The rated power of one optimizer, in watts, or None if not
+        given.
+    """
+
+    inverter: float
+    optimizer: float | None = None
+
+
+def build_limits(rated=None):
+    """Return the Limits for a rated power: the absolute ones, narrowed by it.
+
+    An inverter takes the entry for its own ID, else the None entry
+    (every inverter), else no scaling. The frame does not say which
+    inverter an optimizer is wired to, so the optimizers take the
+    largest Rated.optimizer of all entries, else no scaling.
+    A scaled limit only narrows the absolute one (see _rated_limits).
+
+    Args:
+        rated: The rated power as a dict of inverter ID or None to Rated.
+               None or {} means no scaling.
+
+    Returns:
+        The Limits for sanity_check.
+    """
+    rated = rated or {}
+
+    def inverter_limits(entry):
+        return {
+            kind: LIMITS[kind]
+            if entry is None
+            else _rated_limits(kind, entry.inverter)
+            for kind in ("inverter", "inverter3")
+        }
+
+    opt_watts = max(
+        (r.optimizer for r in rated.values() if r.optimizer is not None),
+        default=None,
+    )
+    inverters = {None: inverter_limits(rated.get(None))}
+    inverters |= {i: inverter_limits(r) for i, r in rated.items() if i}
+    optimizer = (
+        LIMITS["optimizer"]
+        if opt_watts is None
+        else _rated_limits("optimizer", opt_watts)
+    )
+    return Limits(inverters, optimizer)
+
+
+# the Limits without a rated power
+ABSOLUTE_LIMITS = build_limits()
+
+
+def _check_device(kind, dev_id, dev, rules):
+    """
+    Check the fields of one device against their rules.
+
+    Args:
+        kind: The device kind, as reported in the failures.
+        dev_id: The ID of the device, as reported in the failures.
+        dev: The dict of the decoded fields of the device.
+        rules: The rule of each field, as _check_limit takes them.
+
+    Returns:
+        A list of (kind, id, field, value, severity) tuples, one per field
+        that fails its rule.
+    """
+    failures = []
+    for field, rule in rules.items():
+        if field not in dev:
+            continue
+        severity = _check_limit(dev[field], rule)
+        if severity is not None:
+            failures.append((kind, dev_id, field, dev[field], severity))
+    return failures
+
+
+def sanity_check(msg_data, limits=ABSOLUTE_LIMITS):
+    """
+    Sanity check the decoded device values against their limits.
+
+    Stateless: each frame is checked on its own. Fields without a limit, and
+    devices without a table (events, and other device types), are not checked.
+
+    Args:
+        msg_data: The dict of the decoded devices, as parseData returns it.
+        limits: The Limits, as build_limits returns them. The absolute limits
+            by default.
+
+    Returns:
+        A tuple of two lists of strings, "kind id field=value", one per
+        implausible value: the errors, then the warnings. Both lists are
+        empty if all values are plausible.
+    """
+    failures = []
+    for dev_id, dev in msg_data.get("optimizers", {}).items():
+        failures += _check_device("optimizer", dev_id, dev, limits.optimizer)
+    for dev_id, dev in msg_data.get("inverters", {}).items():
+        # 3 phase inverters are the only ones with Vac1 (see inv3PhItems)
+        kind = "inverter3" if "Vac1" in dev else "inverter"
+        by_kind = limits.inverters.get(dev_id, limits.inverters[None])
+        failures += _check_device(kind, dev_id, dev, by_kind[kind])
+    found = {"error": [], "warning": []}
+    for kind, dev_id, field, value, severity in failures:
+        found[severity].append(f"{kind} {dev_id} {field}={value}")
+    return found["error"], found["warning"]

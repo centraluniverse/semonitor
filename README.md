@@ -192,8 +192,11 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
     -m                   function as a RS485 master
     -o outfile           write performance data to the specified file in
                          JSON format (default: stdout)
+    -P [ID=]W[:OW],...   rated AC power in watts of the inverters, see below
     -r recfile           file to record all incoming and outgoing messages to
     -s inv[,inv,...]     comma delimited list of SolarEdge slave inverter IDs
+    -S                   drop frames with implausible values, see below
+                         (default: log an error and pass on)
     -t 2|4               data source type (2=RS232, 4=RS485)
     -v                   verbose output
     -x                   halt on data exception
@@ -229,6 +232,20 @@ a serial port, the -t option must be included with either the values 2 or 4 to s
 whether it is connected to the RS232 or RS485 port.
 
 The -c, -m, and -s options are not vaild if input is from a file or stdin.
+
+The -P option gives the rated AC power of the inverter in watts, and sets sanity
+check limits for values follow the unit size instead. The optimizer power can
+also be listed to narrow the value sanity check further. For example:
+`-P 5000` sets the limit to `5000 Watts` for all connected inverters,
+`-P 71234CBA=3000:370,74321CBA=12500:440,5000:500` sets it per inverter ID (the
+bare entry applies to all unspecified ones), use the largest value for the site.
+
+> __Note:__ Do not use it optimizer power values for a unit with a backup
+> output, its motor-start current exceeds the Iac limit.
+
+With `-S`, frames with implausible values are dropped. When recording with
+`-r FILE` they are written to `FILE.rej.rec`, which can be replayed. Without
+`-S` they are only logged.
 
 The -m option is only valid if a serial port is specified, and one or more inverter IDs
 must be specified with the -s option.  If this option is specified, there cannot

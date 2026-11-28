@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,37 @@ def test_output_matches_the_golden_data(run_semonitor, golden, sample):
     assert result.returncode == 0
     assert Path("out.json").read_bytes() == golden("json", sample).read_bytes()
     assert Path("out.rec").read_bytes() == golden("rec", sample).read_bytes()
+
+
+def test_golden_data_has_no_implausible_values(run_semonitor, golden, sample):
+    result = run_semonitor("-v", "-x", golden("rec", sample))
+    assert "Implausible" not in result.stderr
+
+
+def _reject_constant(name):
+    raise ValueError(f"{name} is not valid JSON, it should be null")
+
+
+def test_output_has_no_nan(request, run_semonitor, golden, sample):
+    # The target: a value that is not reported is null in the json, not NaN.
+    # The golden data still holds NaN for some samples, so those xfail until it
+    # is deliberately regenerated; then the marker drops out by itself.
+    # strict: an unexpected pass means the output is fixed, but the golden
+    # data is not yet.
+    if b"NaN" in golden("json", sample).read_bytes():
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="the golden data still holds NaN",
+                raises=ValueError,
+                strict=True,
+            )
+        )
+
+    result = run_semonitor("-x", golden("rec", sample))
+
+    assert result.returncode == 0
+    for line in result.stdout.splitlines():
+        json.loads(line, parse_constant=_reject_constant)
 
 
 def test_output_defaults_to_stdout(run_semonitor, golden, sample):

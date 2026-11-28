@@ -15,6 +15,8 @@ import serial
 import serial.tools.list_ports
 
 import se.commands
+import se.data
+import se.dataparams
 import se.env
 import se.logutils
 import se.msg
@@ -161,18 +163,25 @@ def make_mode(**changes):
 def make_args(**changes):
     args = {
         "xerror": False,
+        "strict": False,
+        "rated_power": {},
         "commands": [],
         "slaves": [],
     }
-    return SimpleNamespace(**{**args, **changes})
+    args = SimpleNamespace(**{**args, **changes})
+    args.limits = se.data.build_limits(args.rated_power)
+    return args
 
 
-def make_files():
+def make_files(sm=None):
+    rej_rec = io.BytesIO()
     return SimpleNamespace(
         line=FakeLine(),
         rec=io.BytesIO(),
         out=io.BytesIO(),
         state={},
+        rej_rec=rej_rec,
+        rejects=rej_rec if sm else None,
     )
 
 
@@ -307,15 +316,16 @@ def fake_bus(sm, monkeypatch):
     return bus
 
 
-def process(sm, msg, files, mode=MASTER_MODE):
+def process(sm, msg, files, mode=MASTER_MODE, **changes):
     sm.processMsg(
         msg,
-        make_args(),
+        make_args(**changes),
         mode,
         files.state,
         files.line,
         files.rec,
         files.out,
+        files.rejects,
     )
 
 
@@ -327,6 +337,7 @@ def read(sm, files, mode=PASSIVE_MODE, **changes):
         files.line,
         files.rec,
         files.out,
+        files.rejects,
     )
 
 
@@ -398,8 +409,8 @@ def sm():
 
 
 @pytest.fixture
-def files():
-    return make_files()
+def files(sm):
+    return make_files(sm)
 
 
 # --- terminate ---------------------------------------------------------------
@@ -589,6 +600,257 @@ def test_other_functions_are_not_answered(sm, files, req, _reply):
 
     assert not files.line.written
     assert not sm.masterEvent.is_set()
+
+
+# --- processMsg: implausible values ------------------------------------------
+
+INVERTER_ID = 0x73124CBA
+# the values of an inverter, by index in invInFmt (see dataparams)
+INVERTER_VALUES = {2: 300, 3: 25.0, 4: 100.0, 6: 230.0, 7: 5.0, 8: 50.0}
+INVERTER_VALUES |= {11: 350.0, 18: 5000.0, 23: 1000.0}
+
+
+def inverter_record(changes=None, inv_id=INVERTER_ID):
+    values = [0 if c == "L" else 0.0 for c in se.dataparams.invInFmt[1:]]
+    for index, value in {**INVERTER_VALUES, **(changes or {})}.items():
+        values[index] = value
+    dev = struct.pack(se.dataparams.invInFmt, *values)
+    return struct.pack("<HLH", 0x0010, inv_id, len(dev)) + dev
+
+
+def inverter_post(changes=None):
+    return frame(
+        se.commands.PROT_CMD_SERVER_POST_DATA, inverter_record(changes)
+    )
+
+
+# optimizers: the timestamp starts the body, Vmod is the first float after it
+STAMP = 1451651868
+GOOD_OPT = 0x00000A01  # parsed as "A01"
+BAD_OPT = 0x00000A02  # parsed as "A02"
+
+
+def optimizer_record(opt_id, vmod=38.0):
+    body = struct.pack(
+        se.dataparams.optInFmt,
+        STAMP, 0x73124CBA, 0, 1000, vmod, 37.0, 8.5, 120.0, 40.0,
+    )
+    return struct.pack("<HLH", 0x0000, opt_id, len(body)) + body
+
+
+def opt_frame(*records):
+    return frame(se.commands.PROT_CMD_SERVER_POST_DATA, b"".join(records))
+
+
+def test_implausible_values_are_logged_as_an_error_and_passed_on(
+    sm, files, caplog
+):
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.ERROR):  # the default level shows it
+        process(sm, msg, files)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.ERROR
+    assert "Implausible values: inverter 73124CBA Pmax=6.9513" in caplog.text
+    assert msg.hex() in caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written  # the ack, in master mode
+
+
+def test_strict_discards_implausible_values(sm, files, caplog):
+    msg = inverter_post({18: 6.9513e34})
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, strict=True)
+
+    assert "(discarded)" in caplog.text
+    assert files.out.getvalue() == b""
+    assert not files.line.written
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_unusual_values_are_logged_as_a_warning_and_never_discarded(
+    sm, files, caplog, strict
+):
+    msg = inverter_post({8: 75.0})  # 75 Hz: outside 40..70, inside 0..110
+
+    with caplog.at_level(logging.WARNING):
+        process(sm, msg, files, strict=strict)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert "Unusual values: inverter 73124CBA Freq=75.0" in caplog.text
+    assert "discarded" not in caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written
+
+
+def test_strict_passes_plausible_values(sm, files, caplog):
+    with caplog.at_level(logging.WARNING):
+        process(sm, inverter_post(), files, strict=True)
+
+    assert not caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+    assert files.line.written
+
+
+RATED_5000 = {None: se.data.Rated(5000.0)}
+
+
+def test_rated_power_logs_an_error_without_strict(sm, files, caplog):
+    msg = inverter_post({23: 6000.0})  # Pac 6 kW on a 5 kW unit
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, rated_power=RATED_5000)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.ERROR
+    assert "Implausible values: inverter 73124CBA Pac=6000.0" in caplog.text
+    assert "(discarded)" not in caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+
+
+def test_rated_power_with_strict_discards_the_frame(sm, files, caplog):
+    msg = inverter_post({23: 6000.0})
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, strict=True, rated_power=RATED_5000)
+
+    assert "Implausible values (discarded): inverter 73124CBA Pac=6000.0" in (
+        caplog.text
+    )
+    assert files.out.getvalue() == b""
+    assert not files.line.written
+
+
+def test_the_same_frame_passes_without_rated_power(sm, files, caplog):
+    with caplog.at_level(logging.WARNING):
+        process(sm, inverter_post({23: 6000.0}), files, strict=True)
+
+    assert not caplog.text
+    assert b"73124CBA" in files.out.getvalue()
+
+
+def test_a_discarded_frame_is_written_as_received(sm, files, caplog):
+    msg = inverter_post({23: 6000.0})  # Pac 6 kW on a 5 kW unit
+
+    with caplog.at_level(logging.ERROR):
+        process(sm, msg, files, strict=True, rated_power=RATED_5000)
+
+    # the barker, then the frame byte for byte, with its own CRC
+    assert files.rej_rec.getvalue() == MAGIC + msg
+    assert files.out.getvalue() == b""
+    assert not files.line.written
+
+
+def test_a_frame_with_a_bad_record_is_written_whole(sm, files):
+    msg = opt_frame(
+        optimizer_record(GOOD_OPT, vmod=38.0),
+        optimizer_record(BAD_OPT, vmod=200.0),
+    )
+
+    process(sm, msg, files, strict=True)
+
+    assert files.rej_rec.getvalue() == MAGIC + msg
+    assert files.out.getvalue() == b""
+    assert not files.line.written
+
+
+def test_a_resent_frame_is_written_again(sm, files):
+    msg = opt_frame(
+        optimizer_record(GOOD_OPT), optimizer_record(BAD_OPT, vmod=200.0)
+    )
+
+    process(sm, msg, files, strict=True)
+    process(sm, msg, files, strict=True)
+
+    assert files.rej_rec.getvalue() == (MAGIC + msg) * 2
+
+
+@pytest.mark.parametrize(
+    "changes", [{}, {8: 75.0}], ids=["plausible", "warning-only"]
+)
+def test_frames_that_are_not_discarded_write_no_rejects(sm, files, changes):
+    process(sm, inverter_post(changes), files, strict=True)
+
+    assert files.rej_rec.getvalue() == b""
+
+
+def test_without_strict_nothing_is_rejected(sm, files):
+    process(sm, inverter_post({23: 6000.0}), files, rated_power=RATED_5000)
+
+    assert files.rej_rec.getvalue() == b""
+
+
+def test_the_rej_rec_replays_to_the_same_error_without_strict(run_semonitor):
+    msg = opt_frame(
+        optimizer_record(GOOD_OPT), optimizer_record(BAD_OPT, vmod=200.0)
+    )
+    Path("in.rec").write_bytes(MAGIC + msg)
+
+    run = run_semonitor("-x", "--strict", "-r", "out.rec", "in.rec")
+
+    assert run.returncode == 0
+    assert "(discarded)" in run.stderr
+    assert Path("out.rej.rec").read_bytes() == MAGIC + msg
+
+    replay = run_semonitor("-x", "out.rej.rec")
+
+    assert replay.returncode == 0
+    assert "(discarded)" not in replay.stderr
+    assert implausible_line(replay.stderr) == implausible_line(run.stderr)
+    assert "Implausible values: optimizer A02 Vmod=200.0" in replay.stderr
+    (line,) = replay.stdout.decode("latin-1").splitlines()
+    assert sorted(json.loads(line)["optimizers"]) == ["A01", "A02"]
+
+
+def implausible_line(stderr):
+    (line,) = [
+        text for text in stderr.splitlines()
+        if text.startswith("Implausible values")
+    ]
+    return line.replace(" (discarded)", "")
+
+
+def test_rejects_replay_to_the_same_implausible_value(run_semonitor):
+    msg = inverter_post({23: 6000.0})
+    Path("in.rec").write_bytes(MAGIC + msg)
+
+    run = run_semonitor(
+        "-x", "--strict", "--rated-power", "5000", "-r", "out.rec", "in.rec"
+    )
+
+    assert run.returncode == 0
+    assert Path("out.rej.rec").read_bytes() == MAGIC + msg
+
+    replay = run_semonitor("-x", "--rated-power", "5000", "out.rej.rec")
+
+    assert replay.returncode == 0
+    assert "Implausible values: inverter 73124CBA Pac=6000.0" in replay.stderr
+    assert "(discarded)" not in replay.stderr
+
+
+def test_the_o_file_never_gets_a_rejects_file(run_semonitor):
+    Path("in.rec").write_bytes(MAGIC + inverter_post({23: 6000.0}))
+
+    run = run_semonitor(
+        "-x", "--strict", "--rated-power", "5000",
+        "-r", "out.rec", "-o", "out.json", "in.rec",
+    )
+
+    assert "(discarded)" in run.stderr
+    assert sorted(p.name for p in Path(".").glob("*.rej*")) == ["out.rej.rec"]
+
+
+def test_strict_without_r_drops_the_frame_and_writes_no_rejects(run_semonitor):
+    Path("in.rec").write_bytes(MAGIC + inverter_post({23: 6000.0}))
+
+    run = run_semonitor("-v", "--strict", "--rated-power", "5000", "in.rec")
+
+    assert "(discarded)" in run.stderr
+    assert run.stdout == b""
+    assert not list(Path(".").glob("*.rej*"))
 
 
 # --- readData ----------------------------------------------------------------

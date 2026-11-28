@@ -39,7 +39,7 @@ def terminate(code=0, msg=b""):
     sys.exit(code)
 
 # process the input data
-def readData(args, mode, state, dataFile, recFile, outFile):
+def readData(args, mode, state, dataFile, recFile, outFile, rejects):
     eof = False
     if mode.passiveMode:
         # skip data until the start of the first complete message
@@ -54,7 +54,8 @@ def readData(args, mode, state, dataFile, recFile, outFile):
             with threadLock:
                 se.logutils.setState(state, "threadLock", True)
                 try:
-                    processMsg(msg, args, mode, state, dataFile, recFile, outFile)
+                    processMsg(msg, args, mode, state, dataFile, recFile,
+                               outFile, rejects)
                 except Exception as ex:
                     logger.info("Failed to parse message: "+str(ex))
                     for l in se.logutils.format_data(msg):
@@ -65,7 +66,7 @@ def readData(args, mode, state, dataFile, recFile, outFile):
     return
 
 # process a received message
-def processMsg(msg, args, mode, state, dataFile, recFile, outFile):
+def processMsg(msg, args, mode, state, dataFile, recFile, outFile, rejects):
     # parse the message
     (msgSeq, fromAddr, toAddr, function, data) = se.msg.parseMsg(msg)
     if function == 0:
@@ -76,6 +77,20 @@ def processMsg(msg, args, mode, state, dataFile, recFile, outFile):
     else:
         msgData = se.data.parseData(function, data)
         if function == se.commands.PROT_CMD_SERVER_POST_DATA and data:  # performance data
+            errors, warnings = se.data.sanity_check(msgData, args.limits)
+            if warnings:
+                logger.warning(
+                    "Unusual values: %s, frame %s", ", ".join(warnings),
+                    msg.hex())
+            if errors:
+                logger.error(
+                    "Implausible values%s: %s, frame %s",
+                    " (discarded)" if args.strict else "",
+                    ", ".join(errors), msg.hex())
+                if args.strict:
+                    if rejects:
+                        se.msg.recordMsg(se.msg.magic + msg, rejects)
+                    return
             # write performance data to output file
             se.data.writeData(msgData, outFile)
         if mode.masterMode:  # send reply
@@ -210,6 +225,8 @@ if __name__ == "__main__":
 
     # get the command line arguments and run mode
     (args, mode) = se.env.getArgs()
+    # the limits of the values, built once for the rated power
+    args.limits = se.data.build_limits(args.rated_power)
 
     # open the specified data source
     logger.info("opening %s", args.datasource)
@@ -220,6 +237,12 @@ if __name__ == "__main__":
 
     # open the output files
     recFile = se.files.openOutFile(args.record, "ab" if args.append else "wb")
+    # with --strict, the frames it discards go to the .rej file of -r
+    rejFile = None
+    if args.strict:
+        rejFile = se.files.openOutFile(
+            se.files.rejectName(args.record),
+            "ab" if args.append else "wb")
     if args.outfile == "stdout":
         if sys.version_info >= (3,0):
             outFile = sys.stdout.buffer
@@ -231,7 +254,7 @@ if __name__ == "__main__":
     # figure out what to do based on the mode of operation
     if mode.passiveMode:  # only reading from file or serial device
         # read until eof then terminate
-        readData(args, mode, state, dataFile, recFile, outFile)
+        readData(args, mode, state, dataFile, recFile, outFile, rejFile)
     else:  # reading and writing to a serial device
         if args.commands:  # commands were specified
             # perform commands then terminate
@@ -241,7 +264,7 @@ if __name__ == "__main__":
             readThread = threading.Thread(
                 name=READ_THREAD_NAME,
                 target=readData,
-                args=(args, mode, state, dataFile, recFile, outFile))
+                args=(args, mode, state, dataFile, recFile, outFile, rejFile))
             readThread.daemon = True
             readThread.start()
             logger.info("starting %s", READ_THREAD_NAME)
@@ -252,4 +275,4 @@ if __name__ == "__main__":
 
     # cleanup
     se.files.closeData(dataFile)
-    se.files.closeOutFiles(recFile, outFile)
+    se.files.closeOutFiles(recFile, outFile, rejFile)

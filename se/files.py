@@ -1,6 +1,8 @@
 # SolarEdge input data and file management
 
 import serial
+import os
+import stat
 import sys
 import logging
 import se.logutils
@@ -31,11 +33,25 @@ def openOutFile(fileName, writeMode="wb"):
     if fileName:
         return open(fileName, writeMode)
 
+# name of the rejects file
+def rejectName(fileName):
+    if fileName is None:
+        return None
+    if os.path.exists(fileName) and not stat.S_ISREG(os.stat(fileName).st_mode):
+        return None
+    base, ext = os.path.splitext(fileName)
+    if ext:
+        return base + ".rej" + ext
+    return fileName + ".rej"
+
 # close output files
-def closeOutFiles(recFile, outFile):
+def closeOutFiles(recFile, outFile, rejFile):
     if recFile:
         logger.info("closing %s", recFile.name)
         recFile.close()
+    if rejFile:
+        logger.info("closing %s", rejFile.name)
+        rejFile.close()
     if outFile:
         logger.info("closing %s", outFile.name)
         outFile.close()

@@ -2,14 +2,20 @@
 
 import sys
 import serial.tools.list_ports
+import math
 import re
 import argparse
 from collections import namedtuple
 import logging
 import logging.handlers
+import se.data
 import se.logutils
 
 logger = logging.getLogger(__name__)
+
+# upper bounds (W) for -P: only typos and unit mix-ups are rejected
+MAX_RATED_POWER_INVERTER = 200000
+MAX_RATED_POWER_OPTIMIZER = 5000
 
 # run environment that is derived from the arguments that defines how the program will behave
 RunMode = namedtuple("RunMode", ("serialDevice",  # boolean
@@ -25,6 +31,55 @@ class SeArgumentParser(argparse.ArgumentParser):
         self.print_usage()
         sys.stderr.write(message+"\n")
         sys.exit(2)
+
+# a power in watts, 0 < watts <= max_watts
+def validated_watts(watts_str, max_watts, what):
+    try:
+        watts = float(watts_str)
+    except ValueError:
+        watts = math.nan
+    if not (math.isfinite(watts) and 0 < watts <= max_watts):
+        raise argparse.ArgumentTypeError(
+            "Invalid {}: {} (watts, 0 < W <= {})".format(
+                what, watts_str, max_watts))
+    return watts
+
+# [ID=]WATTS[:OPTWATTS][,[ID=]WATTS[:OPTWATTS]...]:
+# returns {ID or None: Rated(watts, optimizer watts or None)}
+def validated_rated_power(rated_str):
+    rated = {}
+    for part in rated_str.split(","):
+        inv_id, sep, power_str = part.rpartition("=")
+        if sep:
+            if not re.match(r"^[0-9a-fA-F]+$", inv_id):
+                raise argparse.ArgumentTypeError(
+                    "Invalid inverter ID: {}".format(inv_id))
+            inv_id = inv_id.upper()
+        else:
+            inv_id = None
+        watts_str, sep, opt_str = power_str.partition(":")
+        watts = validated_watts(
+            watts_str, MAX_RATED_POWER_INVERTER, "rated power")
+        opt_watts = None
+        if sep:
+            opt_watts = validated_watts(
+                opt_str, MAX_RATED_POWER_OPTIMIZER,
+                "rated optimizer power")
+        if inv_id in rated:
+            if inv_id is None:
+                raise argparse.ArgumentTypeError(
+                    "only one bare rated power is allowed")
+            raise argparse.ArgumentTypeError(
+                "duplicate inverter ID: {}".format(inv_id))
+        rated[inv_id] = se.data.Rated(watts, opt_watts)
+    return rated
+
+# an option that may be given only once
+class OnceAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error("{} may be given only once".format(option_string))
+        setattr(namespace, self.dest, values)
 
 # get arguments from the command line and validate them
 def getArgs():
@@ -55,14 +110,20 @@ def getArgs():
     parser.add_argument("-f", dest="follow", action="store_true", default=False, help="wait for appended data as the input file grows (as in tail -f)")
     parser.add_argument("-m", dest="master", action="store_true", default=False, help="function as a RS485 master")
     parser.add_argument("-o", dest="outfile", default="stdout", help="write performance data to the specified file in JSON format (default: stdout)")
+    parser.add_argument("-P", "--rated-power", dest="rated_power", type=validated_rated_power, action=OnceAction, default=None, metavar="[ID=]WATTS[:OPTWATTS],...", help="rated power in watts, to scale the plausibility limits; ID=WATTS:OPTWATTS (e.g. 75123ABC=5000:440)")
     parser.add_argument("-r", dest="record", help="file to record all incoming and outgoing messages to")
     parser.add_argument("-s", dest="slaves", type=validated_slaves, default=[], help="comma delimited list of SolarEdge slave inverter IDs")
+    parser.add_argument("-S", "--strict", dest="strict", action="store_true", default=False, help="discard data with implausible values (default: log an error and pass on)")
     parser.add_argument("-t", dest="type", choices=["2","4"], help="serial data source type (2=RS232, 4=RS485)")
     parser.add_argument("-v", dest="verbose", action="count", default=0, help="verbose output")
     parser.add_argument("-x", dest="xerror", action="store_true", default=False, help="halt on data exception")
     parser.add_argument("datasource", default="stdin", nargs='?', help="Input filename or serial port")
 
     args = parser.parse_args()
+
+    # no rated power: {}
+    if args.rated_power is None:
+        args.rated_power = {}
 
     # configure logging
     stream_formatter = logging.Formatter("%(message)s")
@@ -142,6 +203,12 @@ def getArgs():
             v = " ".join(",".join(cpart for cpart in command) for command in v)
         if k == "slaves":
             v = ",".join(slave for slave in v)
+        if k == "rated_power":
+            v = ",".join(
+                (f"{i}=" if i else "")
+                + (f"{r.inverter}" if r.optimizer is None
+                   else f"{r.inverter}:{r.optimizer}")
+                for i, r in v.items())
         logger.info("%s: %s", k, v)
 
     return (args, RunMode(serialDevice, args.type, passiveMode, args.master, args.follow))
