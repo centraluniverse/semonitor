@@ -219,7 +219,7 @@ def test_close_out_files_closes_and_logs_only_the_given_files(
             else None
         )
 
-        files.close_out_files(rec_file, out_file)
+        files.close_out_files(rec_file, out_file, None)
 
         assert rec_file is None or rec_file.closed
         assert out_file is None or out_file.closed
@@ -229,7 +229,7 @@ def test_close_out_files_closes_and_logs_only_the_given_files(
 def test_close_out_files_flushes_buffered_data(workdir: Path) -> None:
     with (workdir / "out.json").open("wb") as out_file:
         out_file.write(b"buffered")
-        files.close_out_files(None, out_file)
+        files.close_out_files(None, out_file, None)
 
     assert (workdir / "out.json").read_bytes() == b"buffered"
 
@@ -241,7 +241,38 @@ def test_close_out_files_round_trips_with_open_out_file() -> None:
     ):
         rec_file.write(b"rec")
         out_file.write(b"out")
-        files.close_out_files(rec_file, out_file)
+        files.close_out_files(rec_file, out_file, None)
 
     assert Path("rec.bin").read_bytes() == b"rec"
     assert Path("out.json").read_bytes() == b"out"
+
+
+# --- reject_name --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "rejects"),
+    [
+        ("data.rec", "data.rej.rec"),
+        ("out.txt", "out.rej.txt"),
+        ("name", "name.rej"),
+        ("dir.v1/data.rec", "dir.v1/data.rej.rec"),
+        (".hidden", ".hidden.rej"),
+        (None, None),
+        ("/dev/null", None),  # a device, not a file: nothing is rejected to it
+    ],
+)
+def test_reject_name_puts_rej_before_the_suffix(
+    name: str | None, rejects: str | None
+) -> None:
+    assert files.reject_name(name) == rejects
+
+
+def test_close_out_files_closes_the_reject_file(
+    workdir: Path, messages: Callable[..., Any]
+) -> None:
+    with (workdir / "data.rej.rec").open("wb") as rej_file:
+        files.close_out_files(None, None, rej_file)
+
+        assert rej_file.closed
+    assert messages() == [f"closing {workdir / 'data.rej.rec'}"]

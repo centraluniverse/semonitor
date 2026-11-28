@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 
+import se.data
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -75,6 +77,13 @@ def utc(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     monkeypatch.undo()
     time.tzset()
+
+
+@pytest.fixture(autouse=True)
+def absolute_limits() -> Iterator[None]:
+    """Reset the limits a test, or a run of semonitor, has set."""
+    yield
+    se.data.set_limits()
 
 
 @pytest.fixture(autouse=True)

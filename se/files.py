@@ -86,18 +86,45 @@ def open_out_file(
 
 
 def close_out_files(
-    rec_file: BinaryIO | None, out_file: BinaryIO | None
+    rec_file: BinaryIO | None,
+    out_file: BinaryIO | None,
+    rej_file: BinaryIO | None,
 ) -> None:
     """
-    Close the record and output files, logging the name of each.
+    Close the record, rejects and output files, logging the name of each.
 
     Args:
         rec_file: The record file, or None.
         out_file: The output file, or None.
+        rej_file: The rejects file, or None.
     """
     if rec_file:
         logger.info("closing %s", rec_file.name)
         rec_file.close()
+    if rej_file:
+        logger.info("closing %s", rej_file.name)
+        rej_file.close()
     if out_file:
         logger.info("closing %s", out_file.name)
         out_file.close()
+
+
+def reject_name(file_name: str | None) -> str | None:
+    """
+    Return the name of the rejects file of a record file.
+
+    ".rej" goes before the suffix, so that data.rec gives data.rej.rec.
+
+    Args:
+        file_name: The name of the record file, or None.
+
+    Returns:
+        The name of the rejects file, or None if there is no record file, or
+        it is a device or a pipe (nothing is rejected to those).
+    """
+    if file_name is None:
+        return None
+    path = Path(file_name)
+    if path.exists() and not path.is_file():
+        return None
+    return str(path.with_suffix(f".rej{path.suffix}"))
