@@ -198,7 +198,7 @@ def read_data(
     process is logged and re-raised only if the xerror option is set.
     """
     eof = False
-    reader = se.msg.MsgReader(files.data, files.rec, mode, state)
+    reader = se.msg.MsgReader(files.data, files.rec, mode, state, args.repair)
     while not eof:
         (msg, eof) = reader.read_msg()
         if eof:  # end of file
@@ -379,7 +379,7 @@ def do_commands(
 
     Responses are written to the output file, with a pause between commands.
     """
-    reader = se.msg.MsgReader(files.data, files.rec, mode, state)
+    reader = se.msg.MsgReader(files.data, files.rec, mode, state, args.repair)
     for command in args.commands:
         # format the command parameters
         function = int(command[0], 16)
