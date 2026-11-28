@@ -1,5 +1,6 @@
 # SolarEdge data interpretation
 
+import math
 import time
 import struct
 import json
@@ -306,3 +307,148 @@ def logDevice(devType, seType, seId, devLen, devData):
     logger.data("%s %s type: %04x len: %04x", devType, seId, seType, devLen)
     for k,v in devData.items():
         logger.data("    %s : %s", k, v)
+
+
+# Headroom of a scaled limit over the rated power.
+RATED_FACTOR = 1.1
+# Grid voltage (V) that turns the rated power into the highest 1-phase Iac: the
+# lowest voltage worldwide, as the current is highest there.
+GRID_VMIN_1P = 183
+
+# The limits that check_values checks against: device kind ("inverter",
+# "inverter3" or "optimizer"), then inverter ID (None for every other one, and
+# for every optimizer), then field, to its Limit. The absolute limits, until
+# set_limits narrows them at startup.
+limits = {kind: {None: table} for kind, table in LIMITS.items()}
+
+
+def _narrowed(table, bounds):
+    """Return the table with each bound narrowed to (lo, hi), never widened."""
+    narrowed = dict(table)
+    for field, (lo, hi) in bounds.items():
+        rule = table[field]
+        narrowed[field] = rule._replace(
+            lo=rule.lo if lo is None else max(rule.lo, lo),
+            hi=rule.hi if hi is None else min(rule.hi, hi),
+        )
+    return narrowed
+
+
+def _inverter_limits(kind, watts):
+    """Return the limits of an inverter kind, narrowed by its rated power.
+
+    Pac, Pmax, Pavg and Sac follow the rated power; Eday follows it over 24 h;
+    the 1-phase Iac follows it at the lowest grid voltage. The 3-phase Iac is
+    not scaled, Sac covers it with the measured voltages.
+
+    A backup-capable unit draws its locked-rotor current (up to 106 A on the
+    Home Hub) on motor starts, which the scaled 1-phase Iac limit flags: do not
+    give it a rated power, or accept that those frames are flagged.
+
+    Returns:
+        A dict of field to Limit, as LIMITS[kind] but narrowed.
+    """
+    table = LIMITS[kind]
+    if watts is None:
+        return table
+    max_w = RATED_FACTOR * watts
+    bounds = {
+        "Pac": (-max_w, max_w),
+        "Pmax": (None, max_w),
+        "Pavg": (-max_w, max_w),
+        "Sac": (None, max_w),
+        "Eday": (None, max_w * 24),
+    }
+    if kind == "inverter":
+        bounds["Iac"] = (None, max_w / GRID_VMIN_1P)
+    return _narrowed(table, {f: b for f, b in bounds.items() if f in table})
+
+
+def set_limits(rated_power=None):
+    """Set the limits, narrowed by the rated power (--rated-power).
+
+    An inverter takes the rated power of its own ID, else the bare one (ID
+    None), else no scaling. A frame does not say which inverter an optimizer
+    is wired to, so the optimizers take the largest optimizer power of all
+    entries, which only scales their Eday, over 24 h.
+
+    Args:
+        rated_power: A dict of inverter ID or None to (watts, optimizer watts
+            or None). None or {} gives the absolute limits.
+    """
+    rated_power = rated_power or {}
+    limits.clear()
+    for kind in ("inverter", "inverter3"):
+        limits[kind] = {
+            inv_id: _inverter_limits(kind, watts)
+            for inv_id, (watts, _opt_watts) in rated_power.items()
+        }
+        limits[kind].setdefault(None, LIMITS[kind])
+    opt_watts = max(
+        (opt for _watts, opt in rated_power.values() if opt is not None),
+        default=None,
+    )
+    optimizer = LIMITS["optimizer"]
+    if opt_watts is not None:
+        bounds = {"Eday": (None, RATED_FACTOR * opt_watts * 24)}
+        optimizer = _narrowed(optimizer, bounds)
+    limits["optimizer"] = {None: optimizer}
+
+
+def _out_of_range(value, rule):
+    """Return "error", "warning" or None (in range) for a value."""
+    if math.isnan(value):
+        return None if rule.nan_ok else "error"
+    if rule.no_value is not None and value == rule.no_value:
+        return None
+    if not rule.lo <= value <= rule.hi:
+        return "error"
+    if rule.warn_lo is not None and value < rule.warn_lo:
+        return "warning"
+    if rule.warn_hi is not None and value > rule.warn_hi:
+        return "warning"
+    return None
+
+
+def check_values(msg_data):
+    """
+    Check the decoded device values against the limits (see set_limits).
+
+    Each frame is checked on its own. Fields without a limit, and devices
+    without a table (events, and other device types), are not checked. An
+    inverter also gets its derived values checked:
+    Pavg: The average AC power (W) over the interval, Eac (Wh) / Interval (s).
+        Not derived for an interval of 0.
+    Sac: The apparent AC power (VA) of a 3-phase inverter, the sum of Vac * Iac
+        of the phases. Vac is line to neutral.
+
+    Args:
+        msg_data: The dict of the decoded devices, as parseData returns it.
+
+    Returns:
+        A tuple of two lists of strings, "kind id field=value", one per value
+        out of range: the errors, then the warnings.
+    """
+    devices = []
+    for dev_id, dev in msg_data.get("optimizers", {}).items():
+        devices.append(("optimizer", dev_id, dev, limits["optimizer"][None]))
+    for dev_id, dev in msg_data.get("inverters", {}).items():
+        # 3 phase inverters are the only ones with Vac1 (see inv3PhItems)
+        kind = "inverter3" if "Vac1" in dev else "inverter"
+        rules = limits[kind].get(dev_id, limits[kind][None])
+        dev = dict(dev)
+        if dev.get("Interval") and "Eac" in dev:
+            dev["Pavg"] = dev["Eac"] * 3600 / dev["Interval"]
+        phases = [(f"Vac{p}", f"Iac{p}") for p in (1, 2, 3)]
+        if kind == "inverter3" and all(
+            v in dev and i in dev for v, i in phases
+        ):
+            dev["Sac"] = sum(dev[v] * dev[i] for v, i in phases)
+        devices.append((kind, dev_id, dev, rules))
+    found = {"error": [], "warning": []}
+    for kind, dev_id, dev, rules in devices:
+        for field, rule in rules.items():
+            level = _out_of_range(dev[field], rule) if field in dev else None
+            if level is not None:
+                found[level].append(f"{kind} {dev_id} {field}={dev[field]}")
+    return found["error"], found["warning"]

@@ -25,10 +25,14 @@ MASTER_MSG_INTERVAL = 5
 MASTER_MSG_TIMEOUT = 10
 MASTER_ADDR = 0xfffffffe
 SEQ_FILE_NAME = "seseq.txt"
+# NACKs to an inverter before its next frame out of range is ACKed and dropped,
+# whatever the frames: a bound that no order of frames can get around
+MAX_NACKS = 3
 
 # global variables
 threadLock = threading.Lock()  # lock to synchronize reads and writes
 masterEvent = threading.Event()  # event to signal RS485 master release
+nacks = {}  # source address: NACKs since its last frame out of range was ACKed
 
 # program termination
 def terminate(code=0, msg=b""):
@@ -38,8 +42,41 @@ def terminate(code=0, msg=b""):
         logger.error(msg)
     sys.exit(code)
 
+# return "pass" to write the frame out, "nack" to discard and NACK it, or
+# "drop" to discard and ACK it (-P, -S)
+def checkFrame(msg, source, msgData, args, mode, rejFile):
+    errors, warnings = se.data.check_values(msgData)
+    if warnings:
+        logger.warning(
+            "Values outside the usual range: %s, frame %s",
+            ", ".join(warnings), msg.hex())
+    if not errors:
+        return "pass"
+    logger.error(
+        "Values out of range%s: %s, frame %s",
+        " (discarded)" if args.strict else "",
+        ", ".join(errors), msg.hex())
+    if not args.strict:
+        return "pass"
+    if rejFile:
+        # the frame as received: the barker, then the message with its
+        # original CRC, so that it replays
+        se.msg.recordMsg(se.msg.magic + msg, rejFile)
+    if not mode.masterMode:
+        return "drop"
+    # neither frames in range nor other data reset the count: an inverter
+    # that interleaves them would otherwise be NACKed forever
+    if nacks.get(source, 0) >= MAX_NACKS:
+        logger.warning(
+            "%x NACKed %d times, frame acknowledged and discarded",
+            source, MAX_NACKS)
+        nacks[source] = 0
+        return "drop"
+    nacks[source] = nacks.get(source, 0) + 1
+    return "nack"
+
 # process the input data
-def readData(args, mode, state, dataFile, recFile, outFile):
+def readData(args, mode, state, dataFile, recFile, outFile, rejFile):
     eof = False
     if mode.passiveMode:
         # skip data until the start of the first complete message
@@ -54,7 +91,8 @@ def readData(args, mode, state, dataFile, recFile, outFile):
             with threadLock:
                 se.logutils.setState(state, "threadLock", True)
                 try:
-                    processMsg(msg, args, mode, state, dataFile, recFile, outFile)
+                    processMsg(msg, args, mode, state, dataFile, recFile,
+                               outFile, rejFile)
                 except Exception as ex:
                     logger.info("Failed to parse message: "+str(ex))
                     for l in se.logutils.format_data(msg):
@@ -65,7 +103,8 @@ def readData(args, mode, state, dataFile, recFile, outFile):
     return
 
 # process a received message
-def processMsg(msg, args, mode, state, dataFile, recFile, outFile):
+def processMsg(msg, args, mode, state, dataFile, recFile, outFile,
+               rejFile):
     # parse the message
     (msgSeq, fromAddr, toAddr, function, data) = se.msg.parseMsg(msg)
     if function == 0:
@@ -75,14 +114,18 @@ def processMsg(msg, args, mode, state, dataFile, recFile, outFile):
             logger.data(l)
     else:
         msgData = se.data.parseData(function, data)
+        verdict = "pass"
         if function == se.commands.PROT_CMD_SERVER_POST_DATA and data:  # performance data
-            # write performance data to output file
-            se.data.writeData(msgData, outFile)
+            verdict = checkFrame(msg, fromAddr, msgData, args, mode, rejFile)
+            if verdict == "pass":
+                se.data.writeData(msgData, outFile)
         if mode.masterMode:  # send reply
             replyFunction = b""
             if function == se.commands.PROT_CMD_SERVER_POST_DATA:  # performance data
-                # send ack
-                replyFunction = se.commands.PROT_RESP_ACK
+                if verdict == "nack":
+                    replyFunction = se.commands.PROT_RESP_NACK
+                else:
+                    replyFunction = se.commands.PROT_RESP_ACK
                 replyData = b""
             elif function == 0x0503:  # encryption key
                 # send ack
@@ -220,6 +263,12 @@ if __name__ == "__main__":
 
     # open the output files
     recFile = se.files.openOutFile(args.record, "ab" if args.append else "wb")
+    rejFile = None
+    if args.strict:
+        rejFile = se.files.openOutFile(
+            se.files.rejectName(args.record),
+            "ab" if args.append else "wb")
+    se.data.set_limits(args.rated_power)
     if args.outfile == "stdout":
         if sys.version_info >= (3,0):
             outFile = sys.stdout.buffer
@@ -231,7 +280,7 @@ if __name__ == "__main__":
     # figure out what to do based on the mode of operation
     if mode.passiveMode:  # only reading from file or serial device
         # read until eof then terminate
-        readData(args, mode, state, dataFile, recFile, outFile)
+        readData(args, mode, state, dataFile, recFile, outFile, rejFile)
     else:  # reading and writing to a serial device
         if args.commands:  # commands were specified
             # perform commands then terminate
@@ -241,7 +290,8 @@ if __name__ == "__main__":
             readThread = threading.Thread(
                 name=READ_THREAD_NAME,
                 target=readData,
-                args=(args, mode, state, dataFile, recFile, outFile))
+                args=(args, mode, state, dataFile, recFile, outFile,
+                      rejFile))
             readThread.daemon = True
             readThread.start()
             logger.info("starting %s", READ_THREAD_NAME)
@@ -252,4 +302,4 @@ if __name__ == "__main__":
 
     # cleanup
     se.files.closeData(dataFile)
-    se.files.closeOutFiles(recFile, outFile)
+    se.files.closeOutFiles(recFile, outFile, rejFile)

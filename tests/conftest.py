@@ -9,6 +9,8 @@ from typing import NamedTuple
 
 import pytest
 
+import se.data
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SEMONITOR = REPO_ROOT / "semonitor.py"
 
@@ -70,6 +72,13 @@ def utc(monkeypatch):
     yield
     monkeypatch.undo()
     time.tzset()
+
+
+@pytest.fixture(autouse=True)
+def absolute_limits():
+    """Reset the limits a test, or a run of semonitor, has set."""
+    yield
+    se.data.set_limits()
 
 
 @pytest.fixture(autouse=True)
