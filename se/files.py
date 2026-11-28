@@ -131,3 +131,17 @@ def read_available(data_file, size):
     if waiting is None:
         return bytes(data_file.read(size))
     return bytes(data_file.read(max(1, min(size, waiting))))
+
+
+def is_ready(data_file):
+    """
+    Return True unless reading the data source would wait for bytes.
+
+    Only a serial port tells how many bytes are waiting. A file or a pipe
+    can't, so they are said to be ready: a read waits as far as it needs to.
+
+    Returns:
+        False if the data source has no bytes waiting, else True.
+    """
+    waiting = getattr(data_file, "in_waiting", None)
+    return waiting is None or waiting > 0
