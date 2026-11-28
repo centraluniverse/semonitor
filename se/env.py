@@ -257,10 +257,11 @@ def _make_parser():
         default=[],
         metavar="LEVEL",
         help=(
-            "repair a frame with one bit wrong, when that is the only fault: "
-            "crc (a bit of the checksum) or data (a bit of the header or data, "
-            "which implies crc). A frame that looks repairable is always logged, "
-            "-R repairs it, repeatable (default: no repair)"
+            "repair a frame with one bit wrong, or a damaged length, when that "
+            "is the only fault: crc (a bit of the checksum), data (a bit of the "
+            "header or data, which implies crc) or length (a length field). "
+            "A frame that looks repairable is always logged, -R "
+            "repairs it, repeatable (default: no repair)"
         ),
     )
     parser.add_argument(

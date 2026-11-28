@@ -250,7 +250,7 @@ def test_close_out_files_closes_the_reject_file(workdir, messages):
     assert messages() == [f"closing {workdir / 'data.rej.rec'}"]
 
 
-# --- read_available -----------------------------------------------------------
+# --- read_available and is_ready ----------------------------------------------
 
 
 class ReadOnly:
@@ -322,3 +322,16 @@ def test_read_available_gives_empty_bytes_at_the_end_of_the_source():
     assert files.read_available(io.BytesIO(), 4) == b""
     assert files.read_available(ReadOnly(b""), 4) == b""
     assert files.read_available(Waiting(b""), 4) == b""
+
+
+def test_is_ready_is_true_for_a_buffered_file_and_a_read_only_source():
+    assert files.is_ready(io.BytesIO(b""))
+    assert files.is_ready(ReadOnly(b""))
+
+
+def test_is_ready_follows_the_bytes_waiting_of_a_serial_like_source():
+    data_file = Waiting(b"a")
+
+    assert files.is_ready(data_file)
+    data_file.data = b""
+    assert not files.is_ready(data_file)

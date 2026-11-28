@@ -834,8 +834,9 @@ def test_an_implausible_frame_is_counted_in_the_summary(sm, files):
     process(sm, inverter_post({18: 6.9513e34}), files)
 
     expected = (
-        "0 messages rejected (0 look repairable with -R crc, 0 with -R data), "
-        "0 repaired at level crc, 0 at level data, 1 with implausible values"
+        "0 messages rejected (0 look repairable with -R crc, 0 with -R data, "
+        "0 with -R length), 0 repaired at level crc, 0 at level data, "
+        "0 at level length, 1 with implausible values"
     )
     assert se.msg.TALLY.take_summary() == (logging.ERROR, expected)
 
@@ -1734,14 +1735,16 @@ def test_a_run_without_rejected_or_repaired_messages_has_no_summary(
     [
         pytest.param(
             CHECKSUM_BIT,
-            "1 messages rejected (1 look repairable with -R crc, 0 with -R data), "
-            "0 repaired at level crc, 0 at level data",
+            "1 messages rejected (1 look repairable with -R crc, 0 with -R data, "
+            "0 with -R length), 0 repaired at level crc, 0 at level data, "
+            "0 at level length",
             id="checksum-bit",
         ),
         pytest.param(
             DATA_BIT,
-            "1 messages rejected (0 look repairable with -R crc, 1 with -R data), "
-            "0 repaired at level crc, 0 at level data",
+            "1 messages rejected (0 look repairable with -R crc, 1 with -R data, "
+            "0 with -R length), 0 repaired at level crc, 0 at level data, "
+            "0 at level length",
             id="data-bit",
         ),
     ],
@@ -1767,8 +1770,9 @@ def test_a_repaired_frame_is_counted_with_the_level_that_repaired_it(
 
     assert result.returncode == 0
     assert (
-        "0 messages rejected (0 look repairable with -R crc, 0 with -R data), "
-        "0 repaired at level crc, 1 at level data"
+        "0 messages rejected (0 look repairable with -R crc, 0 with -R data, "
+        "0 with -R length), 0 repaired at level crc, 1 at level data, "
+        "0 at level length"
     ) in result.stderr
 
 
@@ -1781,6 +1785,7 @@ def test_a_repaired_checksum_bit_is_counted_at_the_crc_level(
 
     assert result.returncode == 0
     assert (
-        "0 messages rejected (0 look repairable with -R crc, 0 with -R data), "
-        "1 repaired at level crc, 0 at level data"
+        "0 messages rejected (0 look repairable with -R crc, 0 with -R data, "
+        "0 with -R length), 1 repaired at level crc, 0 at level data, "
+        "0 at level length"
     ) in result.stderr
