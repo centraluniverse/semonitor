@@ -4,6 +4,9 @@ SolarEdge performance data parameters.
 Layouts of the data of each device type, and their item names.
 """
 
+import math
+from typing import NamedTuple
+
 # event data interpretation
 # (the item of devData, by index, and what it means)
 #
@@ -317,3 +320,107 @@ OPT_OUT_FMT = ["%s", "%s", "%s", "%s", "%d", "%f", "%f", "%f", "%f", "%f"]
 #  Uptime of optimizer, 16 bit (s)
 #  DateTime, 32 bit (s)
 #
+
+# Plausible values by physics and the protocol (not the observed range).
+# A value passes if it is within lo..hi, or is the sentinel of its field.
+# The sentinels are the "not populated" values the firmware sends: a float
+# of 0xFF7FFFFF, a uint of 0xFF7FFFFF, and the NaN of Pmax.
+FLOAT_SENTINEL = -3.4028234663852886e38  # 0xFF7FFFFF as float
+UINT_SENTINEL = 0xFF7FFFFF
+MODE_VALUES = frozenset({1, 2, 3, 4, 6, 8})
+
+
+class Limit(NamedTuple):
+    """The range of a field, and the sentinel and NaN it may also hold."""
+
+    lo: float
+    hi: float
+    sentinel: float | None = None
+    nan_ok: bool = False
+
+
+TEMP = Limit(-40, 125)
+EDAY_INV = Limit(0, 100000)
+INTERVAL = Limit(0, 86400, UINT_SENTINEL)
+VDC = Limit(0, 1100, FLOAT_SENTINEL)
+COSPHI = Limit(-1, 1, FLOAT_SENTINEL)
+VAC = Limit(0, 400)
+FREQ = Limit(45, 65)
+IAC = Limit(0, 100)
+
+# the limits of each field, by device kind
+LIMITS = {
+    "inverter": {
+        "Interval": INTERVAL,
+        "Temp": TEMP,
+        "Eday": EDAY_INV,
+        "Vac": VAC,
+        "Iac": IAC,
+        "Freq": FREQ,
+        "Vdc": VDC,
+        "Pmax": Limit(0, 50000, nan_ok=True),
+        "Pac": Limit(0, 30000),
+    },
+    "inverter3": {
+        "Interval": INTERVAL,
+        "Temp": TEMP,
+        "Eday": EDAY_INV,
+        "Vac1": VAC,
+        "Vac2": VAC,
+        "Vac3": VAC,
+        "Iac1": IAC,
+        "Iac2": IAC,
+        "Iac3": IAC,
+        "Freq1": FREQ,
+        "Freq2": FREQ,
+        "Freq3": FREQ,
+        "Vdc": VDC,
+        "CosPhi1": COSPHI,
+        "CosPhi2": COSPHI,
+        "CosPhi3": COSPHI,
+        "mode": MODE_VALUES,
+    },
+    "optimizer": {
+        "Vmod": Limit(0, 100),
+        "Vopt": Limit(0, 100),
+        "Imod": Limit(0, 15),
+        "Eday": Limit(0, 20000),
+        "Temp": TEMP,
+    },
+}
+
+
+def _is_plausible(value, rule):
+    """Return whether a value is in its rule, a set of values or a Limit."""
+    if isinstance(rule, frozenset):
+        return value in rule
+    if math.isnan(value):
+        return rule.nan_ok
+    if rule.sentinel is not None and value == rule.sentinel:
+        return True
+    return rule.lo <= value <= rule.hi
+
+
+def check_values(devs):
+    """
+    Check the decoded device values against their limits.
+
+    Stateless: each frame is checked on its own. Fields without a limit, and
+    devices without a table (events, and other device types), are not checked.
+
+    Args:
+        devs: The dict of the decoded devices, as parse_device_data returns it.
+
+    Returns:
+        A list of (kind, id, field, value) tuples, one per implausible value.
+        The list is empty if all values are plausible.
+    """
+    violations = []
+    for group, kind in (("inverters", "inverter"), ("optimizers", "optimizer")):
+        for dev_id, dev in devs.get(group, {}).items():
+            # 3 phase inverters are the only ones with Vac1 (see INV_3PH_ITEMS)
+            dev_kind = "inverter3" if "Vac1" in dev else kind
+            for field, rule in LIMITS[dev_kind].items():
+                if field in dev and not _is_plausible(dev[field], rule):
+                    violations.append((dev_kind, dev_id, field, dev[field]))
+    return violations

@@ -247,6 +247,8 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
                          JSON format (default: stdout)
     -r recfile           file to record all incoming and outgoing messages to
     -s inv[,inv,...]     comma delimited list of SolarEdge slave inverter IDs
+    -S                   discard data with implausible values
+                         (default: log an error and pass on)
     -t 2|4               data source type (2=RS232, 4=RS485)
     -v                   verbose output
     -x                   halt on data exception

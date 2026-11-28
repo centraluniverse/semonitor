@@ -118,11 +118,24 @@ def test_defaults_without_arguments(get_args):
         "outfile": "stdout",
         "record": None,
         "slaves": [],
+        "strict": False,
         "type": None,
         "verbose": 0,
         "xerror": False,
     }
     assert mode == run_mode()
+
+
+def test_strict_is_stored(get_args):
+    args, _mode = get_args("--strict")
+
+    assert args.strict
+
+
+def test_strict_short_option_is_stored(get_args):
+    args, _mode = get_args("-S")
+
+    assert args.strict
 
 
 def test_plain_options_are_stored(get_args):
@@ -445,6 +458,7 @@ def test_verbose_dumps_the_default_arguments(get_args, capsys):
         "outfile: stdout\n"
         "record: None\n"
         "slaves: \n"
+        "strict: False\n"
         "type: None\n"
         "verbose: 1\n"
         "xerror: False\n"
@@ -454,7 +468,7 @@ def test_verbose_dumps_the_default_arguments(get_args, capsys):
 def test_verbose_dumps_all_arguments_sorted_by_name(get_args, capsys):
     get_args(
         *("-a", "-b", 9600, "-c", "0a,l10/0b", "-f", "-o", "out.json"),
-        *("-r", "rec.bin", "-s", "7f", "-v", "-x", "-"),
+        *("-r", "rec.bin", "-s", "7f", "-v", "-x", "--strict", "-"),
     )
 
     assert capsys.readouterr().err == (
@@ -468,6 +482,7 @@ def test_verbose_dumps_all_arguments_sorted_by_name(get_args, capsys):
         "outfile: out.json\n"
         "record: rec.bin\n"
         "slaves: 7f\n"
+        "strict: True\n"
         "type: None\n"
         "verbose: 1\n"
         "xerror: True\n"
