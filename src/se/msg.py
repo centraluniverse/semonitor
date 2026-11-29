@@ -7,13 +7,10 @@ with SolarEdge inverters, including their CRC-16 checksums.
 
 import functools
 import logging
-import select
 import struct
-import sys
 import threading
 import time
 import weakref
-from collections import deque
 from typing import NamedTuple
 
 import se.commands
@@ -26,8 +23,11 @@ logger = logging.getLogger(__name__)
 SLEEP_INTERVAL = 0.1
 
 # message constants
+# The magic number starts each telegram. 12 34 56 78 was the original protocol
+# version, it is no longer seen.
 magic = b"\x12\x34\x56\x79"
 MAGIC_LEN = len(magic)
+MAGIC_MIN_CUT = 2  # bytes of a magic number at the end of a header, to count it
 MSG_HDR_LEN = 16
 CHECKSUM_LEN = 2
 # repairs that can be enabled: "crc" repairs a bit of the checksum, "data" a bit
@@ -59,9 +59,10 @@ def read_msg(in_file, rec_file, mode, state, repair=()):
     """
     Read the next message from the input file.
 
-    An RS232 frame is read as the magic number, header, data and checksum in
-    turn. Any other input is read one byte at a time until the next magic
-    number is found.
+    The input is read as telegrams: the magic number, then one or more frames.
+    Every frame is delimited by its length, see read_frame. The same reader
+    serves every serial type, a file and stdin. Only the transport differs:
+    a serial port reports the bytes waiting, see bytes_waiting.
 
     Args:
         in_file: The input, a serial port or a file.
@@ -77,137 +78,212 @@ def read_msg(in_file, rec_file, mode, state, repair=()):
     se.logutils.set_state(state, "passiveMode", mode.passive_mode)
     se.logutils.set_state(state, "serialType", mode.serial_type)
     Seq.data_in += 1
-    if mode.serial_type == "2":
-        (msg, eof) = read_rs232_frame(in_file, rec_file, mode, state, repair)
-    else:
-        (msg, eof) = scan_msg(in_file, rec_file, mode, state)
+    (msg, eof) = read_frame(in_file, rec_file, mode, state, repair)
     if len(msg) > 0:  # don't log zero length messages
         logger.message("-->", Seq.data_in, magic + msg, in_file.name)
     return (msg, eof)
 
 
-def read_rs232_frame(in_file, rec_file, mode, state, repair=()):
+def read_frame(in_file, rec_file, mode, state, repair=()):
     """
-    Read an RS232 frame: the magic number, header, data and checksum.
+    Read the next frame of the input, see read_msg.
 
-    The bytes before the magic number are skipped, which also resyncs after
-    a damaged frame. The data is only read once its length is confirmed by
-    its inverse length, or repaired, see repair_length.
-
-    A frame that directly follows a valid frame needs no magic number, so it
-    is taken without one, when its bytes are already waiting.
+    The frame that follows a valid frame in the same telegram has no magic
+    number before it, see next_frame_in_telegram. Otherwise the input is read
+    up to the next magic number, and the frame after it is read by its length:
+    the header, then the data and checksum. A frame with a damaged length is
+    repaired, see repair_length. The bytes that are not a frame are discarded.
 
     Returns:
         A tuple (msg, eof), as for read_msg.
     """
-    if _after_valid.pop(in_file, False):  # the frame before was valid
-        frame = read_frame_without_magic(in_file, rec_file, mode, state)
-        if frame is not None:
-            _after_valid[in_file] = True
+    frame = _frame_in_telegram(in_file, rec_file, mode, state, repair)
+    if frame is not None:
+        return (frame, False)
+    while True:
+        (skipped, eof) = skip_to_magic(in_file, rec_file, mode, state)
+        discard(in_file, skipped)
+        if eof:  # end of file before a magic number
+            return (b"", True)
+        msg = read_input(in_file, rec_file, MSG_HDR_LEN, mode, state)
+        # a repeated magic number (M M X) is skipped, a header can't start with
+        # it. Not logged: it is no data, and on real data it occurs about 73
+        # thousand times a day, which the scan of the magic numbers ignored too.
+        while len(msg) == MSG_HDR_LEN and msg[:MAGIC_LEN] == magic:
+            msg = msg[MAGIC_LEN:] + read_input(
+                in_file, rec_file, MAGIC_LEN, mode, state
+            )
+        if len(msg) < MSG_HDR_LEN:  # end of file in the header
+            discard(in_file, msg)
+            return (b"", True)
+        offset = magic_offset(msg)
+        if offset is not None:
+            # a fragment before a magic number: resync at once, and keep the
+            # magic number and what follows it
+            discard(in_file, msg[:offset])
+            _push_back(in_file, msg[offset:])
+            continue
+        length = header_length(msg)
+        if length is None:
+            read = functools.partial(
+                read_input, in_file, rec_file, mode=mode, state=state
+            )
+            frame = repair_length(in_file, msg, read, repair)
+            if frame is None:
+                return (b"", False)
+            _chain[in_file] = Chain(framed=True, usable=True)
             return (frame, False)
-    (skipped, eof) = skip_to_magic(in_file, rec_file, mode, state)
-    if skipped:
-        logger.data("Discarding %s bytes before the magic number", len(skipped))
-        for line in se.logutils.format_data(skipped):
-            logger.data(line)
-    if eof:  # end of file before a magic number
-        return (b"", True)
-    # read the header
-    msg = read_input(in_file, rec_file, MSG_HDR_LEN, mode, state)
-    # a repeated magic number (M M X) is skipped, a header can't start with it
-    while len(msg) == MSG_HDR_LEN and msg[:MAGIC_LEN] == magic:
-        logger.data("Skipping a repeated magic number")
-        msg = msg[MAGIC_LEN:] + read_input(
-            in_file, rec_file, MAGIC_LEN, mode, state
+        msg += read_input(in_file, rec_file, length - MSG_HDR_LEN, mode, state)
+        if len(msg) == length and framed_length(msg) is None:
+            # The length is confirmed by its inverse, but the checksum is
+            # wrong. A lost or added byte in the data shifts the frame, so the
+            # frame that follows may be in the bytes read. They are pushed back
+            # for the magic number search. The message itself is returned, to
+            # be rejected or repaired, and its bytes are not counted again when
+            # they are discarded, see discard.
+            _push_back(in_file, msg)
+            _rejected_pushback[in_file] = len(msg)
+        _chain[in_file] = Chain(
+            framed=framed_length(msg) is not None,
+            usable=usable_frame(msg, repair),
         )
-    if len(msg) < MSG_HDR_LEN:  # end of file in the header
-        return (b"", True)
-    (data_len, data_len_inv, _msg_seq, _from_addr, _to_addr, _function) = (
-        struct.unpack("<HHHLLH", msg)
-    )
-    # the data length is only trusted when its inverse agrees with it
-    if data_len != ~data_len_inv & 0xFFFF:
-        read = functools.partial(
-            read_input, in_file, rec_file, mode=mode, state=state
-        )
-        return (repair_length(in_file, msg, read, repair), False)
-    # read the data and checksum
-    length = data_len + CHECKSUM_LEN
-    msg += read_input(in_file, rec_file, length, mode, state)
-    if len(msg) == MSG_HDR_LEN + length and framed_length(msg) is None:
-        # The length is confirmed by its inverse, but the checksum is wrong.
-        # A lost or added byte in the data shifts the frame, so the frame that
-        # follows may be in the bytes read. They are pushed back, so that the
-        # magic number search finds it.
-        _pushback[in_file] = msg + _pushback.get(in_file, b"")
-    _after_valid[in_file] = framed_length(msg) is not None
-    return (msg, False)
+        return (msg, False)
 
 
-# input files whose last RS232 frame was valid, by input file
-_after_valid = weakref.WeakKeyDictionary()
-
-
-def read_frame_without_magic(in_file, rec_file, mode, state):
+def _frame_in_telegram(in_file, rec_file, mode, state, repair):
     """
-    Read a frame that follows a valid frame, without a magic number before it.
-
-    Only when bytes are already waiting on the input, so this never waits for
-    data. The bytes are pushed back unless they are a valid frame, so the
-    magic number search still finds what follows.
+    Read the frame after a framed frame, see next_frame_in_telegram.
 
     Returns:
-        The frame, or None if there is no valid frame at once.
+        The frame, or None if the frame before was not framed, or the telegram
+        has no further frame.
     """
-    if not input_ready(in_file):
+    chain = _chain.pop(in_file, None)
+    if chain is None or not chain.framed:
         return None
-    read = read_input(in_file, rec_file, MSG_HDR_LEN, mode, state)
-    length = header_length(read) if len(read) == MSG_HDR_LEN else None
-    frame = None
-    if length is not None:
-        read += read_input(in_file, rec_file, length - MSG_HDR_LEN, mode, state)
-        if framed_length(read) is not None:
-            frame = read
-    if frame is None:  # not a frame: all the bytes read are read again
-        _pushback[in_file] = read + _pushback.get(in_file, b"")
+    read = functools.partial(
+        read_input, in_file, rec_file, mode=mode, state=state
+    )
+    frame = next_frame_in_telegram(in_file, read, repair, chain.usable)
+    if frame is not None:
+        _chain[in_file] = Chain(framed=True, usable=chain.usable)
     return frame
 
 
-def input_ready(in_file):
+def next_frame_in_telegram(in_file, read, repair, usable):
     """
-    Return True if a read from the input does not wait for data.
+    Read the frame that follows a framed frame, in the same telegram.
 
-    Pushed back bytes and in-memory inputs are always ready. A serial port
-    reports the bytes waiting. A file descriptor is checked with select and a
-    zero timeout, which does not work on Windows, so there the frame is not
-    taken without a magic number.
+    A telegram is the magic number and one or more frames, each delimited by
+    its length, so the next frame has no magic number before it. It is taken
+    when its header agrees with its inverse length, and its checksum is
+    correct or explained by one bit, see framed_length. A damaged length is
+    repaired, see repair_length, but only when the first frame of the
+    telegram was usable, as given by usable. Anything else is pushed back,
+    for the magic number search, and so is the magic number of the next
+    telegram. The four bytes that follow are read first, as the magic number
+    search reads them too.
+
+    Args:
+        in_file: The input, which the bytes are pushed back to.
+        read: Reads the number of bytes given, see read_input.
+        repair: The repair levels that are enabled, see validate_msg.
+        usable: True if the first frame of the telegram was valid or repaired.
 
     Returns:
-        True if the read is ready, False if it would wait or is not known.
+        The frame, or None if the telegram has ended or the bytes are not a
+        frame.
     """
-    if _pushback.get(in_file):
-        return True
-    if hasattr(in_file, "in_waiting"):  # a serial port
-        return in_file.in_waiting > 0
-    try:
-        fd = in_file.fileno()
-    except AttributeError, OSError, ValueError:  # in memory, never waits
-        return True
-    if sys.platform == "win32":  # select does not take files there
-        return False
-    try:
-        (ready, _, _) = select.select([fd], [], [], 0)
-    except OSError, ValueError:
-        return False
-    return bool(ready)
+    head = read(MAGIC_LEN)
+    if len(head) < MAGIC_LEN or head == magic:  # the telegram has ended
+        _push_back(in_file, head)
+        return None
+    msg = head + read(MSG_HDR_LEN - MAGIC_LEN)
+    if len(msg) == MSG_HDR_LEN and magic_offset(msg) is None:
+        length = header_length(msg)
+        if length is not None:
+            msg += read(length - MSG_HDR_LEN)
+            if len(msg) == length and framed_length(msg) is not None:
+                return msg
+        elif usable:
+            # the bytes are pushed back by repair_length if they are not a
+            # frame, and only the frame is counted and logged
+            return repair_length(in_file, msg, read, repair, quiet=True)
+    _push_back(in_file, msg)
+    return None
+
+
+def magic_offset(msg):
+    """
+    Return the offset of a magic number in msg, after its first byte.
+
+    A magic number cut off at the end of msg counts too, if at least
+    MAGIC_MIN_CUT of its bytes are there, as the rest of it may follow the msg.
+
+    Returns:
+        The offset, or None if msg holds no magic number after its first byte.
+    """
+    for offset in range(1, len(msg)):
+        tail = msg[offset : offset + MAGIC_LEN]
+        if len(tail) >= MAGIC_MIN_CUT and magic.startswith(tail):
+            return offset
+    return None
+
+
+def discard(in_file, data):
+    """
+    Log the bytes that are discarded before a magic number, and count them.
+
+    A rejected message that was pushed back to be read again is already
+    counted, so the discard of its bytes is not counted again. Each discard
+    is logged at DATA, as the stream is damaged, not the program.
+
+    Args:
+        in_file: The input, whose pushed back bytes are counted.
+        data: The bytes discarded.
+    """
+    if not data:
+        return
+    counted = _rejected_pushback.pop(in_file, 0)
+    logger.data("Discarding %s bytes before the magic number", len(data))
+    for line in se.logutils.format_data(data):
+        logger.data(line)
+    if len(data) > counted:
+        TALLY.add_rejected()
+
+
+class Chain(NamedTuple):
+    """
+    The state of the frames read from an input, see read_frame.
+
+    framed is True if the last frame read may be followed by a frame without a
+    magic number. usable is True if the first frame of the telegram was valid
+    or repaired, which the frames after it need to be repaired.
+    """
+
+    framed: bool
+    usable: bool
+
+
+# the chain of frames read from each input file, see Chain
+_chain = weakref.WeakKeyDictionary()
+# bytes read ahead of the input, by input file, to be read again first
+_pushback = weakref.WeakKeyDictionary()
+# the bytes pushed back that were already counted as rejected, by input file
+_rejected_pushback = weakref.WeakKeyDictionary()
+
+
+def _push_back(in_file, data):
+    """Push back data, which is read before the bytes already pushed back."""
+    _pushback[in_file] = data + _pushback.get(in_file, b"")
 
 
 def bytes_waiting(in_file, length):
     """
     Return True if length bytes can be read without waiting for the input.
 
-    A serial port counts the bytes it reports as waiting, with the pushed back
-    bytes. Other inputs are checked as input_ready does.
+    A serial port counts the bytes it reports as waiting, and the pushed back
+    bytes. Other inputs, a file or stdin, are read as far as needed.
 
     Returns:
         True if the read does not wait, False if it would.
@@ -215,16 +291,7 @@ def bytes_waiting(in_file, length):
     if hasattr(in_file, "in_waiting"):  # a serial port
         waiting = len(_pushback.get(in_file, b"")) + in_file.in_waiting
         return waiting >= length
-    return input_ready(in_file)
-
-
-# bytes read ahead of the input, by input file, to be read again first
-_pushback = weakref.WeakKeyDictionary()
-
-
-def _push_back(in_file, data):
-    """Push back data, which is read before the bytes already pushed back."""
-    _pushback[in_file] = data + _pushback.get(in_file, b"")
+    return True
 
 
 def read_input(in_file, rec_file, length, mode, state):
@@ -245,96 +312,6 @@ def read_input(in_file, rec_file, length, mode, state):
     return head
 
 
-def scan_msg(in_file, rec_file, mode, state):
-    """
-    Read the next message for RS485, a file or stdin.
-
-    The input is split at the magic numbers. When the header of a message
-    gives a longer frame, the magic numbers in its data are joined again,
-    and the frame is only kept when its length and checksum confirm it. A
-    message that is not confirmed is split as it is.
-
-    Returns:
-        A tuple (msg, eof), as for read_msg.
-    """
-    queue = _pending.pop(in_file, deque())  # segments read ahead
-    if not queue:
-        queue.append(scan_segment(in_file, rec_file, mode, state))
-
-    def read_next():
-        return scan_segment(in_file, rec_file, mode, state)
-
-    (msg, eof) = queue[0]
-    length = header_length(msg)
-    frame = None
-    if length is not None and len(msg) < length and not eof:
-        frame = join_frame(queue, length, read_next)
-    if frame is not None:
-        (msg, eof) = frame
-    else:
-        queue.popleft()
-        (msg, rest) = split_frame(msg)
-        if rest:  # keep the frame that follows, it is returned next
-            queue.appendleft((rest, eof))
-            eof = False
-    if queue:
-        _pending[in_file] = queue
-    return (msg, eof)
-
-
-def join_frame(queue, length, read_next):
-    """
-    Join segments of the input into one frame of the given length.
-
-    The segments are taken from the queue, and read when it runs out, until
-    their joined length reaches the length of the frame. The frame is kept
-    only if its checksum is correct at that length. Otherwise the segments
-    stay in the queue. Bytes after the frame stay in the queue, as the start
-    of the next message.
-
-    Returns:
-        A tuple (frame, eof), as for read_msg, or None if no frame was found.
-    """
-    taken = [queue.popleft()]
-    joined = taken[0][0]
-    while len(joined) < length and not taken[-1][1]:
-        taken.append(queue.popleft() if queue else read_next())
-        joined += magic + taken[-1][0]
-    extra = len(joined) - length
-    if frame_length(joined) != length or extra > len(taken[-1][0]):
-        queue.extendleft(reversed(taken))
-        return None
-    last_eof = taken[-1][1]
-    if extra:  # bytes after the frame, the start of the next message
-        queue.appendleft((taken[-1][0][len(taken[-1][0]) - extra :], last_eof))
-        return (joined[:length], False)
-    return (joined[:length], last_eof)
-
-
-def scan_segment(in_file, rec_file, mode, state):
-    """
-    Read the bytes up to the next magic number, or the end of the input.
-
-    Returns:
-        A tuple (segment, eof), where segment is without the magic number.
-    """
-    msg = b""
-    eof = False
-    # read 1 byte at a time until the next magic number
-    while msg[-MAGIC_LEN:] != magic:
-        next_byte = read_bytes(in_file, rec_file, 1, mode, state)
-        if not next_byte:  # end of file
-            eof = True
-            msg += magic  # append a magic number to end the loop
-        else:
-            msg += next_byte
-    return (msg[:-MAGIC_LEN], eof)
-
-
-# segments that were read ahead, by input file, each as (bytes, eof)
-_pending = weakref.WeakKeyDictionary()
-
-
 def header_length(msg):
     """
     Return the length of the frame that the header of msg gives.
@@ -349,25 +326,6 @@ def header_length(msg):
     if data_len != ~data_len_inv & 0xFFFF:
         return None
     return MSG_HDR_LEN + data_len + CHECKSUM_LEN
-
-
-def split_frame(msg):
-    """
-    Split a message that holds a second frame after the first one.
-
-    The second frame must follow the first at once, and both must be valid
-    frames. Anything else is left as it is, for validate_msg to discard.
-
-    Returns:
-        A tuple (first, rest), where rest is b"" when there is no second frame.
-    """
-    length = frame_length(msg)
-    if length is None or length >= len(msg):
-        return (msg, b"")
-    rest = msg[length:]
-    if frame_length(rest) is None:
-        return (msg, b"")
-    return (msg[:length], rest)
 
 
 def frame_length(msg):
@@ -404,8 +362,9 @@ def framed_length(msg):
     Return the length of the frame at the start of msg, if it is explained.
 
     A frame is explained when its checksum is correct, or when exactly one bit
-    of it is wrong, see find_fault. Such a frame is not pushed back to be read
-    again, and the frame after it may follow without a magic number.
+    of it is wrong, see find_fault, and it does not end in the start of a magic
+    number. Such a frame is not pushed back to be read again, and the frame
+    after it may follow without a magic number.
 
     Returns:
         The length of the frame including its checksum, or None if the frame
@@ -426,6 +385,10 @@ def framed_length(msg):
         struct.pack(">HLLH", msg_seq, from_addr, to_addr, function) + data
     )
     if find_fault(checksum, calcsum, data_len, size) is None:
+        return None
+    # A frame that ends in the start of a magic number may be a frame that is
+    # cut short by the next telegram, and explained by a bit only by chance.
+    if any(msg[size - n : size] == magic[:n] for n in range(1, MAGIC_LEN)):
         return None
     return size
 
@@ -728,15 +691,16 @@ def data_syndromes(data_len):
     return {syndrome: (byte, mask) for syndrome, byte, mask in entries}
 
 
-def repair_frame(msg, fault, checksum, calcsum):
+def flipped_frame(msg, fault, checksum):
     """
-    Repair the bit of a fault, and log the repair at WARNING.
+    Return the frame with the bit of a fault flipped back, see repair_frame.
 
     A bit of the checksum is repaired by the checksum alone, the data is not
     changed. A covered bit is flipped back, and then the checksum must match.
+    Nothing is logged.
 
     Returns:
-        The repaired message, or None if the flip does not give the checksum.
+        The repaired frame, or None if the flip does not give the checksum.
     """
     fixed = bytearray(msg)
     if fault.frame_byte is not None:
@@ -754,6 +718,22 @@ def repair_frame(msg, fault, checksum, calcsum):
         != checksum
     ):
         return None
+    return bytes(fixed)
+
+
+def repair_frame(msg, fault, checksum, calcsum):
+    """
+    Repair the bit of a fault, and log the repair at WARNING.
+
+    Returns:
+        The repaired message, or None if the flip does not give the checksum.
+    """
+    fixed = flipped_frame(msg, fault, checksum)
+    if fixed is None:
+        return None
+    (msg_seq, from_addr, to_addr, function) = struct.unpack(
+        "<HLLH", fixed[4:MSG_HDR_LEN]
+    )
     logger.warning(
         "Repaired frame seq %d from 0x%08x to 0x%08x function 0x%04x: %s, "
         "checksum 0x%04x -> 0x%04x",
@@ -765,7 +745,36 @@ def repair_frame(msg, fault, checksum, calcsum):
         checksum,
         calcsum,
     )
-    return bytes(fixed)
+    return fixed
+
+
+def usable_frame(msg, repair):
+    """
+    Return True if msg is a frame that validate_msg accepts, valid or repaired.
+
+    The length must be the one the header gives, and the checksum correct, or
+    one bit wrong at an enabled level that repairs it, with plausible values.
+    Nothing is logged or counted, see validate_msg.
+
+    Returns:
+        True if the frame is usable.
+    """
+    length = header_length(msg)
+    if length is None or len(msg) != length:
+        return False
+    (checksum, calcsum, fault) = length_fault(
+        msg, length - MSG_HDR_LEN - CHECKSUM_LEN
+    )
+    if checksum == calcsum:
+        return True
+    if fault is None or not _enabled(repair, fault.level):
+        return False
+    fixed = flipped_frame(msg, fault, checksum)
+    if fixed is None:
+        return False
+    (function,) = struct.unpack_from("<H", fixed, MSG_HDR_LEN - 2)
+    data = fixed[MSG_HDR_LEN : length - CHECKSUM_LEN]
+    return not repaired_violations(function, data)
 
 
 def length_fault(frame, length):
@@ -795,7 +804,7 @@ def length_candidates(msg):
     header and checksum. Sizes longer than REPAIR_MAX_LEN are left out.
 
     Returns:
-        The sorted list of the frame sizes, which is empty if none is repairable.
+        The sorted list of the frame sizes, empty if none is repairable.
     """
     (data_len, data_len_inv) = struct.unpack_from("<HH", msg)
     sizes = sorted(
@@ -832,7 +841,7 @@ def explain(buf, open_ended):
     return found
 
 
-def check_frame(buf, repair, open_ended):
+def check_frame(buf, repair, open_ended, *, quiet=False):
     """
     Repair a frame whose length and inverse length disagree, or reject it.
 
@@ -848,6 +857,9 @@ def check_frame(buf, repair, open_ended):
         repair: The repair levels that are enabled, see validate_msg.
         open_ended: True if buf may hold bytes after the frame, False if the
             frame must end at the end of buf.
+        quiet: True if a frame that is not explained is only counted as
+            rejected, not logged, as it is junk after a valid frame, see
+            next_frame_in_telegram. Its bytes are logged when discarded.
 
     Returns:
         A tuple (frame, rest), where frame is the repaired frame, or None if
@@ -857,6 +869,9 @@ def check_frame(buf, repair, open_ended):
     (data_len, data_len_inv) = struct.unpack_from("<HH", buf)
     found = explain(buf, open_ended)
     if len(found) != 1:
+        if quiet:
+            TALLY.add_rejected()
+            return (None, buf)
         hint_text = ", ambiguous length, not repaired" if found else ""
         reject_inverse(buf, data_len, data_len_inv, hint_text)
         return (None, buf)
@@ -905,33 +920,36 @@ def check_frame(buf, repair, open_ended):
     return (bytes(fixed), buf[size:])
 
 
-def repair_length(in_file, msg, read, repair):
+def repair_length(in_file, msg, read, repair, *, quiet=False):
     """
     Repair the frame of a header whose length and inverse length disagree.
 
-    The bytes already waiting are read with read, for the longest length that
-    the header gives, and checked by check_frame. The bytes it does not use
-    are pushed back, to be read as the next frame. A frame that is repaired
-    needs no magic number after it, as the next frame may follow it at once.
+    The bytes for the longest length that the header gives are read with read,
+    when they do not wait (see bytes_waiting), and checked by check_frame. The
+    bytes it does not use are pushed back, to be read as the next frame. A
+    repaired frame needs no magic number after it, as the next frame of its
+    telegram may follow it at once, see next_frame_in_telegram.
 
     Args:
         in_file: The input, which the bytes are pushed back to.
         msg: The header of the frame.
         read: Reads the number of bytes given, see read_input.
         repair: The repair levels that are enabled, see validate_msg.
+        quiet: As for check_frame.
 
     Returns:
-        The repaired frame, or b"" if it was rejected.
+        The repaired frame, or None if it was rejected. The rejected bytes
+        are pushed back and counted, see discard.
     """
     buf = msg
     sizes = length_candidates(msg)
     if sizes and bytes_waiting(in_file, sizes[-1] - MSG_HDR_LEN):
         buf = msg + read(sizes[-1] - MSG_HDR_LEN)
-    (frame, rest) = check_frame(buf, repair, open_ended=True)
+    (frame, rest) = check_frame(buf, repair, open_ended=True, quiet=quiet)
     _push_back(in_file, rest)
-    if frame is None:
-        return b""
-    _after_valid[in_file] = True
+    if frame is None:  # the rejected bytes are counted, see discard
+        _rejected_pushback[in_file] = len(rest)
+        return None
     return frame
 
 

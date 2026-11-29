@@ -119,11 +119,6 @@ def read_data(args, mode, state, files):
     process is logged and re-raised only if the xerror option is set.
     """
     eof = False
-    if mode.passive_mode:
-        # skip data until the start of the first complete message
-        (msg, eof) = se.msg.read_msg(
-            files.data, files.rec, mode, state, args.repair
-        )
     while not eof:
         (msg, eof) = se.msg.read_msg(
             files.data, files.rec, mode, state, args.repair
