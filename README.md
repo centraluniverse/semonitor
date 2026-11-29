@@ -336,8 +336,10 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
                          errors, N being the covered bits (2% at 72 data bytes,
                          12.6% at 504). A length is repaired only when exactly
                          one length gives a checksum (with at most one bit
-                         wrong), and not when two do. A wrong length can still
-                         fit by chance, about (8N + 16) / 65536 of random
+                         wrong), and not when two do. A frame after the first
+                         of a telegram is repaired the same way, but only when
+                         the first frame was valid or repaired. A wrong length
+                         can still fit by chance, about (8N + 16) / 65536 of random
                          damage, N being the data bytes of the length; the value
                          limits reject it if its values are implausible. At the
                          end of a run the counts of rejected and repaired
