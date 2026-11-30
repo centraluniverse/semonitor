@@ -33,6 +33,15 @@ from se.dataparams import (
 logger = logging.getLogger(__name__)
 
 
+# the device types in the data of a performance data message
+DEVICE_OPTIMIZER_P_SERIES_V1 = 0x0000
+DEVICE_INVERTER = 0x0010
+DEVICE_INVERTER_3PH = 0x0011
+DEVICE_OPTIMIZER_P_SERIES_V2 = 0x0080
+DEVICE_OPTIMIZER_S_SERIES = 0x0082
+DEVICE_EVENT = 0x0300
+
+
 class OutSeq:
     """Debugging sequence number of the messages written."""
 
@@ -174,22 +183,22 @@ def parseDeviceData(data):
         seId = parseId(seId)
         dataPtr += devHdrLen
         # device data
-        if seType == 0x0000:  # optimizer data
+        if seType == DEVICE_OPTIMIZER_P_SERIES_V1:
             optDict[seId] = parseOptData(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
-        elif seType == 0x0080:  # new format optimizer data
+        elif seType == DEVICE_OPTIMIZER_P_SERIES_V2:
             optDict[seId] = parseNewOptData(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
-        elif seType == 0x0082:  # s440 optimizers
+        elif seType == DEVICE_OPTIMIZER_S_SERIES:
             optDict[seId] = parseS440OptData(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
-        elif seType == 0x0010:  # inverter data
+        elif seType == DEVICE_INVERTER:
             invDict[seId] = parseInvData(
                 seId, invItems, data[dataPtr : dataPtr + devLen]
             )
@@ -199,12 +208,12 @@ def parseDeviceData(data):
             if invDict[seId]["Pmax"] < -3 * 10**38:
                 invDict[seId]["Pmax"] = float("nan")
             logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
-        elif seType == 0x0011:  # 3 phase inverter data
+        elif seType == DEVICE_INVERTER_3PH:
             invDict[seId] = parseInv3PhData(
                 seId, inv3PhItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
-        elif seType == 0x0300:  # wake or sleep event
+        elif seType == DEVICE_EVENT:
             eventDict[seId] = parseEventData(
                 seId, eventItems, data[dataPtr : dataPtr + devLen]
             )
