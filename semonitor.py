@@ -27,6 +27,7 @@ MASTER_MSG_INTERVAL = 5
 MASTER_MSG_TIMEOUT = 10
 MASTER_ADDR = 0xFFFFFFFE
 SEQ_FILE_NAME = "seseq.dat"
+MAX_SEQ = 0xFFFF
 
 # global variables
 threadLock = threading.Lock()  # lock to synchronize reads and writes
@@ -92,8 +93,9 @@ def processMsg(msg, mode, state, dataFile, recFile, outFile):
                 # send ack
                 replyFunction = se.commands.PROT_RESP_ACK
                 replyData = b""
-            elif function == 0x0503:  # encryption key
-                # send ack
+            elif (
+                function == se.commands.PROT_CMD_SERVER_GET_PRIVKEY
+            ):  # send ack
                 replyFunction = se.commands.PROT_RESP_ACK
                 replyData = b""
             elif (
@@ -261,7 +263,7 @@ def nextSeq():
         with Path(SEQ_FILE_NAME).open() as seqFile:
             seq = int(seqFile.read().rstrip("\n"))
         seq += 1
-        if seq > 65535:
+        if seq > MAX_SEQ:
             seq = 1
     except OSError:
         seq = 1
