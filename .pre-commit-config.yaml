@@ -22,11 +22,17 @@ repos:
         additional_dependencies: [pre-commit-hooks]
         entry: check-merge-conflict
         types: [text]
-      - id: mixed-line-ending
-        name: mixed line ending
+      - id: check-executables-have-shebangs
+        name: check that executables have shebangs
         language: python
         additional_dependencies: [pre-commit-hooks]
-        entry: mixed-line-ending --fix=no
+        entry: check-executables-have-shebangs
+        types: [text, executable]
+      - id: check-shebang-scripts-are-executable
+        name: check that scripts with shebangs are executable
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: check-shebang-scripts-are-executable
         types: [text]
 
       - id: outdated-hook-environments
