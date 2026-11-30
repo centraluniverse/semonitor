@@ -27,6 +27,7 @@ MASTER_MSG_INTERVAL = 5
 MASTER_MSG_TIMEOUT = 10
 MASTER_ADDR = 0xFFFFFFFE
 SEQ_FILE_NAME = "seseq.dat"
+SEQ_NUMBER_MAX = 0xFFFF
 # NACKs to an inverter before its next frame out of range is ACKed and dropped,
 # whatever the frames: a bound that no order of frames can get around
 MAX_NACKS = 3
@@ -149,8 +150,9 @@ def processMsg(msg, args, mode, state, dataFile, recFile, outFile, rejFile):
                 else:
                     replyFunction = se.commands.PROT_RESP_ACK
                 replyData = b""
-            elif function == 0x0503:  # encryption key
-                # send ack
+            elif (
+                function == se.commands.PROT_CMD_SERVER_GET_PRIVKEY
+            ):  # send ack
                 replyFunction = se.commands.PROT_RESP_ACK
                 replyData = b""
             elif (
@@ -317,7 +319,7 @@ def nextSeq():
         with Path(SEQ_FILE_NAME).open() as seqFile:
             seq = int(seqFile.read().rstrip("\n"))
         seq += 1
-        if seq > 65535:
+        if seq > SEQ_NUMBER_MAX:
             seq = 1
     except OSError:
         seq = 1
