@@ -22,6 +22,24 @@ repos:
         additional_dependencies: [pre-commit-hooks]
         entry: check-merge-conflict
         types: [text]
+      - id: check-executables-have-shebangs
+        name: check that executables have shebangs
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: check-executables-have-shebangs
+        types: [text, executable]
+      - id: check-shebang-scripts-are-executable
+        name: check that scripts with shebangs are executable
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: check-shebang-scripts-are-executable
+        types: [text]
+      - id: end-of-file-fixer
+        name: fix end of files
+        language: python
+        additional_dependencies: [pre-commit-hooks]
+        entry: end-of-file-fixer
+        types: [text]
       - id: mixed-line-ending
         name: mixed line ending
         language: python
