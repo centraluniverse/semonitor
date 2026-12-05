@@ -450,7 +450,6 @@ def test_the_script_waits_between_blank_reads(
 # --- errors ------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #46")
 def test_a_file_that_cannot_be_opened_is_reported_and_ends_with_one(
     se2file: Callable[..., Any],
     workdir: Path,

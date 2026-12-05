@@ -25,7 +25,7 @@ def main() -> None:
         try:
             inFile = pathlib.Path(args.infile).open()
         except:
-            print("We could not open %s. Exiting" % ars.infile)  # type: ignore[name-defined]  # a typo
+            print("We could not open %s. Exiting" % args.infile)
             sys.exit(1)
         # We always set looper = False for files, even if the args set it to true.
         looper = False
