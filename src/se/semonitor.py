@@ -32,6 +32,9 @@ MASTER_MSG_INTERVAL = 5
 MASTER_MSG_TIMEOUT = 10
 MASTER_ADDR = 0xFFFFFFFE
 SEQ_FILE_NAME = "seseq.dat"
+STATE_DIR_ENV = "STATE_DIRECTORY"
+XDG_STATE_ENV = "XDG_STATE_HOME"
+STATE_DIR_NAME = "semonitor"
 SEQ_NUMBER_MAX = 0xFFFF
 MAX_TIME_SKEW = 300
 
@@ -417,6 +420,39 @@ def block(state, nadir_epoch=None, read_thread=None):
         se.logutils.dump_state(state)
 
 
+def state_dir():
+    """
+    Return the directory where semonitor keeps its state.
+
+    This is $STATE_DIRECTORY, which systemd sets for a service with
+    StateDirectory= and the container image sets to its volume. Of several
+    directories, separated by a colon, the first one is used. Otherwise it is
+    "semonitor" in $XDG_STATE_HOME, which is ~/.local/state by default.
+    Without a home directory to find that in, Path.home() raises RuntimeError.
+
+    Returns:
+        The path of the state directory, which may not exist yet.
+    """
+    state_dir_name = os.environ.get(STATE_DIR_ENV, "").split(":")[0]
+    if state_dir_name:
+        return Path(state_dir_name)
+    # the base of the state of all applications, which XDG wants absolute
+    xdg_state_home = os.environ.get(XDG_STATE_ENV, "")
+    if xdg_state_home and Path(xdg_state_home).is_absolute():
+        return Path(xdg_state_home, STATE_DIR_NAME)
+    return Path.home() / ".local" / "state" / STATE_DIR_NAME
+
+
+def seq_file_path():
+    """
+    Return the path of the file that stores the message sequence number.
+
+    Returns:
+        The path of the sequence file in the state directory.
+    """
+    return state_dir() / SEQ_FILE_NAME
+
+
 def next_seq():
     """
     Return the next message sequence number and store it in the sequence file.
@@ -427,15 +463,17 @@ def next_seq():
     Returns:
         The next sequence number.
     """
+    seq_file_name = seq_file_path()
     try:
-        with Path(SEQ_FILE_NAME).open() as seq_file:
+        with seq_file_name.open() as seq_file:
             seq = int(seq_file.read().rstrip("\n"))
         seq += 1
         if seq > SEQ_NUMBER_MAX:
             seq = 1
     except OSError, ValueError:
         seq = 1
-    with Path(SEQ_FILE_NAME).open("w") as seq_file:
+    seq_file_name.parent.mkdir(parents=True, exist_ok=True)
+    with seq_file_name.open("w") as seq_file:
         seq_file.write(str(seq) + "\n")
     return seq
 

@@ -431,7 +431,12 @@ program terminates. Responses are sent to output.
 Commands initiated by `semonitor` as the result of the `-c` or `-m` options
 need to maintain a monotonically increasing sequence number which is used as a
 transaction ID. A file named `seseq.dat` will be created to persist the value of
-this sequence number across multiple executions of `semonitor`.
+this sequence number across multiple executions of `semonitor`. The file is
+created in the directory in the `STATE_DIRECTORY` environment variable, which
+systemd sets for a service with `StateDirectory=` (`/var/lib/semonitor` for
+`semonitor.service`) and the container image sets to its volume. Without it,
+the file is created in `semonitor` in `XDG_STATE_HOME`, which is
+`~/.local/state` by default.
 
 
 #### Examples

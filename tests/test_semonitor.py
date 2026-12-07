@@ -1658,6 +1658,58 @@ def test_next_sequence_number_fails_when_it_can_not_be_saved(sm):
         sm.next_seq()
 
 
+def test_sequence_file_is_in_the_state_directory(sm, workdir, monkeypatch):
+    state_dir = workdir / "state"
+    state_dir.mkdir()
+    monkeypatch.setenv("STATE_DIRECTORY", str(state_dir))
+
+    assert sm.next_seq() == 1
+    assert (state_dir / sm.SEQ_FILE_NAME).read_text() == "1\n"
+    assert not Path(sm.SEQ_FILE_NAME).exists()
+
+
+def test_the_state_directory_is_the_first_of_the_state_directories(
+    sm, workdir, monkeypatch
+):
+    first = workdir / "first"
+    monkeypatch.setenv("STATE_DIRECTORY", f"{first}:{workdir / 'second'}")
+
+    assert sm.state_dir() == first
+
+
+def test_the_state_directory_is_created_when_it_is_missing(
+    sm, workdir, monkeypatch
+):
+    state_dir = workdir / "missing" / "state"
+    monkeypatch.setenv("STATE_DIRECTORY", str(state_dir))
+
+    assert sm.next_seq() == 1
+    assert (state_dir / sm.SEQ_FILE_NAME).read_text() == "1\n"
+
+
+def test_the_state_directory_is_in_the_xdg_state_home(sm, workdir, monkeypatch):
+    monkeypatch.delenv("STATE_DIRECTORY")
+    monkeypatch.setenv("XDG_STATE_HOME", str(workdir / "xdg"))
+
+    assert sm.state_dir() == workdir / "xdg" / "semonitor"
+    assert sm.next_seq() == 1
+    assert (workdir / "xdg" / "semonitor" / sm.SEQ_FILE_NAME).is_file()
+
+
+@pytest.mark.parametrize("state_home", [None, "", "relative/state"])
+@pytest.mark.parametrize("state_dir", [None, ""])
+def test_the_state_directory_defaults_to_the_home_directory(
+    sm, workdir, monkeypatch, state_dir, state_home
+):
+    monkeypatch.delenv("STATE_DIRECTORY")
+    if state_dir is not None:
+        monkeypatch.setenv("STATE_DIRECTORY", state_dir)
+    if state_home is not None:
+        monkeypatch.setenv("XDG_STATE_HOME", state_home)
+
+    assert sm.state_dir() == workdir / "home" / ".local" / "state" / "semonitor"
+
+
 @pytest.mark.parametrize("stored", ["garbage\n", ""])
 def test_next_sequence_number_restarts_after_a_damaged_file(sm, stored):
     Path(sm.SEQ_FILE_NAME).write_text(stored)
