@@ -183,22 +183,22 @@ def parseDeviceData(data):
         dataPtr += devHdrLen
         # device data
         if seType == DEVICE_OPTIMIZER_P_SERIES_V1:
-            optDict[seId] = parseOptData(
+            optDict[seId] = parseOptimizerPSeriesV1Data(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
         elif seType == DEVICE_OPTIMIZER_P_SERIES_V2:
-            optDict[seId] = parseNewOptData(
+            optDict[seId] = parseOptimizerPSeriesV2Data(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
         elif seType == DEVICE_OPTIMIZER_S_SERIES:
-            optDict[seId] = parseS440OptData(
+            optDict[seId] = parseOptimizerSSeriesData(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
         elif seType == DEVICE_INVERTER:
-            invDict[seId] = parseInvData(
+            invDict[seId] = parseInverterData(
                 seId, invItems, data[dataPtr : dataPtr + devLen]
             )
             # Correct odd case where SolarEdge inverter sends NaN value in opposite byte order to all other float values
@@ -208,7 +208,7 @@ def parseDeviceData(data):
                 invDict[seId]["Pmax"] = float("nan")
             logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
         elif seType == DEVICE_INVERTER_3PH:
-            invDict[seId] = parseInv3PhData(
+            invDict[seId] = parseInverter3PhData(
                 seId, inv3PhItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
@@ -274,7 +274,7 @@ def parseEventData(seId, eventItems, devData):
     return devDataDict(seId, eventItems, seEventData)
 
 
-def parseInvData(seId, invItems, devData):
+def parseInverterData(seId, invItems, devData):
     # unpack data and map to items
     seInvData = [
         struct.unpack(invInFmt, devData[:invInFmtLen])[i] for i in invIdx
@@ -282,7 +282,7 @@ def parseInvData(seId, invItems, devData):
     return devDataDict(seId, invItems, seInvData)
 
 
-def parseInv3PhData(seId, invItems, devData):
+def parseInverter3PhData(seId, invItems, devData):
     # unpack data and map to items
     seInvData = [
         struct.unpack(inv3PhInFmt, devData[:inv3PhInFmtLen])[i]
@@ -291,7 +291,7 @@ def parseInv3PhData(seId, invItems, devData):
     return devDataDict(seId, invItems, seInvData)
 
 
-def parseOptData(seId, optItems, devData):
+def parseOptimizerPSeriesV1Data(seId, optItems, devData):
     # unpack data and map to items
     seOptData = [
         struct.unpack(optInFmt, devData[:optInFmtLen])[i] for i in optIdx
@@ -300,7 +300,7 @@ def parseOptData(seId, optItems, devData):
     return devDataDict(seId, optItems, seOptData)
 
 
-def parseNewOptData(seId, optItems, devData):
+def parseOptimizerPSeriesV2Data(seId, optItems, devData):
     data = bytearray()
     data.extend(devData)
     (timeStamp, uptime) = struct.unpack("<LH", devData[0:6])
@@ -315,7 +315,7 @@ def parseNewOptData(seId, optItems, devData):
     )
 
 
-def parseS440OptData(seId, optItems, devData):
+def parseOptimizerSSeriesData(seId, optItems, devData):
     data = bytearray()
     data.extend(devData)
     (timeStamp, uptime) = struct.unpack("<LH", devData[0:6])
