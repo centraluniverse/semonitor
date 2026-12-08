@@ -1032,7 +1032,9 @@ def test_unknown_device_type_is_read_unsigned(caplog):
 
 def test_pmax_of_exactly_minus_3e38_is_not_a_number(monkeypatch):
     monkeypatch.setattr(
-        se.data, "parseInvData", lambda _seId, _items, _data: {"Pmax": -3 * 10**38}
+        se.data,
+        "parseInverterData",
+        lambda _seId, _items, _data: {"Pmax": -3 * 10**38},
     )
 
     parsed = se.data.parseDeviceData(device(0x0010, RAW_ID, b""))
