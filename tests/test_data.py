@@ -1084,7 +1084,7 @@ def test_pmax_of_exactly_minus_3e38_is_not_a_number(
 ) -> None:
     monkeypatch.setattr(
         se.data,
-        "parseInvData",
+        "parseInverterData",
         lambda _seId, _items, _data: {"Pmax": -3 * 10**38},
     )
 

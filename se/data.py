@@ -184,22 +184,22 @@ def parseDeviceData(data: bytes) -> dict[str, Any]:
         dataPtr += devHdrLen
         # device data
         if seType == DEVICE_OPTIMIZER_P_SERIES_V1:
-            optDict[seId] = parseOptData(
+            optDict[seId] = parseOptimizerPSeriesV1Data(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
         elif seType == DEVICE_OPTIMIZER_P_SERIES_V2:
-            optDict[seId] = parseNewOptData(
+            optDict[seId] = parseOptimizerPSeriesV2Data(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
         elif seType == DEVICE_OPTIMIZER_S_SERIES:
-            optDict[seId] = parseS440OptData(
+            optDict[seId] = parseOptimizerSSeriesData(
                 seId, optItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("optimizer:     ", seType, seId, devLen, optDict[seId])
         elif seType == DEVICE_INVERTER:
-            invDict[seId] = parseInvData(
+            invDict[seId] = parseInverterData(
                 seId, invItems, data[dataPtr : dataPtr + devLen]
             )
             # Correct odd case where SolarEdge inverter sends NaN value in opposite byte order to all other float values
@@ -209,7 +209,7 @@ def parseDeviceData(data: bytes) -> dict[str, Any]:
                 invDict[seId]["Pmax"] = float("nan")
             logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
         elif seType == DEVICE_INVERTER_3PH:
-            invDict[seId] = parseInv3PhData(
+            invDict[seId] = parseInverter3PhData(
                 seId, inv3PhItems, data[dataPtr : dataPtr + devLen]
             )
             logDevice("inverter:     ", seType, seId, devLen, invDict[seId])
@@ -277,7 +277,7 @@ def parseEventData(
     return devDataDict(seId, eventItems, seEventData)
 
 
-def parseInvData(
+def parseInverterData(
     seId: str, invItems: list[str], devData: bytes
 ) -> dict[str, Any]:
     # unpack data and map to items
@@ -287,7 +287,7 @@ def parseInvData(
     return devDataDict(seId, invItems, seInvData)
 
 
-def parseInv3PhData(
+def parseInverter3PhData(
     seId: str, invItems: list[str], devData: bytes
 ) -> dict[str, Any]:
     # unpack data and map to items
@@ -298,7 +298,7 @@ def parseInv3PhData(
     return devDataDict(seId, invItems, seInvData)
 
 
-def parseOptData(
+def parseOptimizerPSeriesV1Data(
     seId: str, optItems: list[str], devData: bytes
 ) -> dict[str, Any]:
     # unpack data and map to items
@@ -309,7 +309,7 @@ def parseOptData(
     return devDataDict(seId, optItems, seOptData)
 
 
-def parseNewOptData(
+def parseOptimizerPSeriesV2Data(
     seId: str, optItems: list[str], devData: bytes
 ) -> dict[str, Any]:
     data = bytearray()
@@ -326,7 +326,7 @@ def parseNewOptData(
     )
 
 
-def parseS440OptData(
+def parseOptimizerSSeriesData(
     seId: str, optItems: list[str], devData: bytes
 ) -> dict[str, Any]:
     data = bytearray()
