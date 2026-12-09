@@ -22,6 +22,10 @@ test = [
     "python-dateutil",
     "zeroconf",
 ]
+mutation = [
+    { include-group = "test" },
+    "mutmut",
+]
 
 [tool.pytest.ini_options]
 addopts = [
@@ -50,3 +54,12 @@ omit = [
 [tool.coverage.report]
 show_missing = true
 skip_empty = true
+
+[tool.mutmut]
+source_paths = [
+    "conversion/",
+    "se/",
+    "utilities/",
+    "semonitor.py",
+]
+pytest_add_cli_args = ["-o", "addopts="]
