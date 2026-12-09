@@ -1,4 +1,5 @@
 [![Tests](https://github.com/centraluniverse/semonitor/actions/workflows/tests.yaml/badge.svg?branch=master)](https://github.com/centraluniverse/semonitor/actions/workflows/tests.yaml)
+[![Mutation](https://github.com/centraluniverse/semonitor/actions/workflows/mutation.yaml/badge.svg?branch=master)](https://github.com/centraluniverse/semonitor/actions/workflows/mutation.yaml)
 
 
 **! ! ! ! ! ! ! ! ! ! ! ! November 2026 update ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! !**

@@ -9,5 +9,8 @@ htmlcov/
 coverage.xml
 pytest.xml
 
+# Mutation tests
+mutants/
+
 # Virtualenvs
 .venv*/
