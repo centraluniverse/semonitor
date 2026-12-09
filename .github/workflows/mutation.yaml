@@ -1,0 +1,49 @@
+name: Mutation
+
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mutation:
+    if: ${{ github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          lfs: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: pyproject.toml
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Run mutmut
+        env:
+          MUTATION_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: ./test-mutation.sh
+
+      - name: Surviving mutants
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            printf '```\n'
+            .venv/bin/mutmut results
+            printf '```\n'
+          } >> "${GITHUB_STEP_SUMMARY}"
