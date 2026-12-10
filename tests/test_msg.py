@@ -88,10 +88,11 @@ def log_all(caplog: pytest.LogCaptureFixture, level: int = RAW_LEVEL) -> None:
 def read_all(
     infile: io.BytesIO, recfile: io.BytesIO | None, mode: se.env.RunMode
 ) -> list[tuple[bytes, bool]]:
+    reader = se.msg.MsgReader(infile, recfile, mode, {})
     results = []
     eof = False
     while not eof:
-        result = se.msg.read_msg(infile, recfile, mode, {})
+        result = reader.read_msg()
         results.append(result)
         eof = result[1]
     return results
@@ -324,9 +325,9 @@ def test_checksum_error_reports_the_calculated_sum_as_expected(
 @pytest.mark.parametrize("mode", SCANNING_MODES)
 def test_read_msg_scans_for_the_magic_number(mode: se.env.RunMode) -> None:
     infile = make_file(MAGIC + GOOD + MAGIC + EMPTY)
-    state: dict[str, Any] = {}
+    reader = se.msg.MsgReader(infile, None, mode, {})
 
-    results = [se.msg.read_msg(infile, None, mode, state) for _ in range(4)]
+    results = [reader.read_msg() for _ in range(4)]
 
     # The first magic number has nothing in front of it, and the last message
     # is ended by the end of the file.
@@ -337,25 +338,27 @@ def test_read_msg_scans_for_the_magic_number(mode: se.env.RunMode) -> None:
 def test_read_msg_keeps_garbage_in_front_of_a_message(
     mode: se.env.RunMode,
 ) -> None:
-    infile = make_file(b"junk" + MAGIC + GOOD)
+    reader = se.msg.MsgReader(make_file(b"junk" + MAGIC + GOOD), None, mode, {})
 
-    assert se.msg.read_msg(infile, None, mode, {}) == (b"junk", False)
-    assert se.msg.read_msg(infile, None, mode, {}) == (GOOD, True)
+    assert reader.read_msg() == (b"junk", False)
+    assert reader.read_msg() == (GOOD, True)
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES)
 def test_read_msg_without_any_magic_number_returns_the_rest(
     mode: se.env.RunMode,
 ) -> None:
-    assert se.msg.read_msg(make_file(b"abc"), None, mode, {}) == (b"abc", True)
+    reader = se.msg.MsgReader(make_file(b"abc"), None, mode, {})
+
+    assert reader.read_msg() == (b"abc", True)
 
 
 @pytest.mark.parametrize("mode", HEADER_MODES)
 def test_read_msg_uses_the_length_in_the_header(mode: se.env.RunMode) -> None:
     infile = make_file(MAGIC + GOOD + MAGIC + EMPTY)
-    state: dict[str, Any] = {}
+    reader = se.msg.MsgReader(infile, None, mode, {})
 
-    results = [se.msg.read_msg(infile, None, mode, state) for _ in range(3)]
+    results = [reader.read_msg() for _ in range(3)]
 
     assert results == [(GOOD, False), (EMPTY, False), (b"", True)]
 
@@ -365,8 +368,9 @@ def test_read_msg_leaves_the_bytes_after_a_message_unread(
     mode: se.env.RunMode,
 ) -> None:
     infile = make_file(MAGIC + GOOD + b"rest")
+    reader = se.msg.MsgReader(infile, None, mode, {})
 
-    assert se.msg.read_msg(infile, None, mode, {}) == (GOOD, False)
+    assert reader.read_msg() == (GOOD, False)
     assert infile.read() == b"rest"
 
 
@@ -374,19 +378,19 @@ def test_read_msg_leaves_the_bytes_after_a_message_unread(
 def test_read_msg_returns_what_is_left_of_a_truncated_message(
     mode: se.env.RunMode,
 ) -> None:
-    infile = make_file(MAGIC + GOOD[:-3])
+    reader = se.msg.MsgReader(make_file(MAGIC + GOOD[:-3]), None, mode, {})
 
-    assert se.msg.read_msg(infile, None, mode, {}) == (GOOD[:-3], False)
-    assert se.msg.read_msg(infile, None, mode, {}) == (b"", True)
+    assert reader.read_msg() == (GOOD[:-3], False)
+    assert reader.read_msg() == (b"", True)
 
 
 @pytest.mark.parametrize("mode", HEADER_MODES)
 def test_read_msg_reports_the_end_of_a_file_inside_the_header(
     mode: se.env.RunMode,
 ) -> None:
-    infile = make_file(MAGIC + GOOD[:6])
+    reader = se.msg.MsgReader(make_file(MAGIC + GOOD[:6]), None, mode, {})
 
-    assert se.msg.read_msg(infile, None, mode, {}) == (b"", True)
+    assert reader.read_msg() == (b"", True)
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
@@ -402,35 +406,33 @@ def test_read_msg_records_everything_it_reads(mode: se.env.RunMode) -> None:
 
 @pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
 def test_read_msg_counts_the_messages_it_reads(mode: se.env.RunMode) -> None:
-    infile = make_file(MAGIC + GOOD)
+    reader = se.msg.MsgReader(make_file(MAGIC + GOOD), None, mode, {})
     before = se.msg.MsgSeq.data_in
 
-    se.msg.read_msg(infile, None, mode, {})
-    se.msg.read_msg(infile, None, mode, {})
+    reader.read_msg()
+    reader.read_msg()
 
     assert se.msg.MsgSeq.data_in == before + 2
 
 
 @pytest.mark.parametrize(
-    ("mode", "last_byte", "length"),
+    ("mode", "length"),
     [
-        pytest.param(SCANNING_MODES[0].values[0], "79", 1, id="scanning"),
-        pytest.param(
-            HEADER_MODES[0].values[0], f"{GOOD[-1]:02x}", 5, id="header"
-        ),
+        pytest.param(SCANNING_MODES[0].values[0], None, id="scanning"),
+        pytest.param(HEADER_MODES[0].values[0], 5, id="header"),
     ],
 )
 def test_read_msg_keeps_track_of_its_state(
-    mode: se.env.RunMode, last_byte: str, length: int
+    mode: se.env.RunMode, length: int
 ) -> None:
     state: dict[str, Any] = {}
 
-    se.msg.read_msg(make_file(MAGIC + GOOD), None, mode, state)
+    se.msg.MsgReader(make_file(MAGIC + GOOD), None, mode, state).read_msg()
 
     assert state["passiveMode"][1] is mode.passive_mode
     assert state["serialType"][1] == mode.serial_type
-    assert state["readLength"][1] == length
-    assert state["lastByteRead"][1] == last_byte
+    assert state.get("readLength", (None, None))[1] == length
+    assert state["lastByteRead"][1] == f"{GOOD[-1]:02x}"
 
 
 @pytest.mark.parametrize("mode", SCANNING_MODES + HEADER_MODES)
@@ -438,12 +440,12 @@ def test_read_msg_logs_the_message_but_not_empty_ones(
     caplog: pytest.LogCaptureFixture, mode: se.env.RunMode
 ) -> None:
     log_all(caplog)
-    infile = make_file(MAGIC + GOOD)
+    reader = se.msg.MsgReader(make_file(MAGIC + GOOD), None, mode, {})
 
-    se.msg.read_msg(infile, None, mode, {})  # zero length for scanning
+    reader.read_msg()  # zero length for scanning
     if mode.passive_mode or mode.serial_type == "4":
         assert not caplog.records
-        se.msg.read_msg(infile, None, mode, {})
+        reader.read_msg()
 
     seq = se.msg.MsgSeq.data_in
     length = len(MAGIC + GOOD)
@@ -676,9 +678,10 @@ def test_sent_message_can_be_read_again() -> None:
     )
     outfile.seek(0)
 
-    msg, eof = se.msg.read_msg(
+    reader = se.msg.MsgReader(
         outfile, None, run_mode(passive=False, serial_type="2"), {}
     )
+    msg, eof = reader.read_msg()
 
     assert not eof
     assert se.msg.parse_msg(msg) == (9, DST, SRC, 0x0080, b"ok")
@@ -727,7 +730,9 @@ def test_read_msg_waits_for_the_header_when_following(
     infile = make_file()
     sleeps = append_on_sleep(monkeypatch, infile, MAGIC + GOOD)
 
-    assert se.msg.read_msg(infile, None, ACTIVE_FOLLOWING, {}) == (GOOD, False)
+    reader = se.msg.MsgReader(infile, None, ACTIVE_FOLLOWING, {})
+
+    assert reader.read_msg() == (GOOD, False)
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
@@ -736,8 +741,9 @@ def test_read_msg_waits_for_the_body_when_following(
 ) -> None:
     infile = make_file(MAGIC + GOOD[:16])
     sleeps = append_on_sleep(monkeypatch, infile, GOOD[16:])
+    reader = se.msg.MsgReader(infile, None, ACTIVE_FOLLOWING, {})
 
-    assert se.msg.read_msg(infile, None, ACTIVE_FOLLOWING, {}) == (GOOD, False)
+    assert reader.read_msg() == (GOOD, False)
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
@@ -746,11 +752,9 @@ def test_read_msg_waits_for_the_next_byte_when_following_passively(
 ) -> None:
     infile = make_file(b"abc")
     sleeps = append_on_sleep(monkeypatch, infile, MAGIC)
+    reader = se.msg.MsgReader(infile, None, PASSIVE_FOLLOWING, {})
 
-    assert se.msg.read_msg(infile, None, PASSIVE_FOLLOWING, {}) == (
-        b"abc",
-        False,
-    )
+    assert reader.read_msg() == (b"abc", False)
     assert sleeps == [se.msg.SLEEP_INTERVAL]
 
 
@@ -772,8 +776,9 @@ def test_read_bytes_waits_for_the_length_asked_for_when_following(
 def test_read_msg_reads_a_body_longer_than_32767_bytes() -> None:
     big = frame(5, bytes(0x9000))
     infile = make_file(MAGIC + big + b"tail")
+    reader = se.msg.MsgReader(infile, None, ACTIVE, {})
 
-    assert se.msg.read_msg(infile, None, ACTIVE, {}) == (big, False)
+    assert reader.read_msg() == (big, False)
     assert infile.read() == b"tail"
 
 
@@ -781,9 +786,9 @@ def test_read_msg_logs_a_message_of_one_byte(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     log_all(caplog)
-    infile = make_file(b"x" + MAGIC)
+    reader = se.msg.MsgReader(make_file(b"x" + MAGIC), None, PASSIVE, {})
 
-    assert se.msg.read_msg(infile, None, PASSIVE, {}) == (b"x", False)
+    assert reader.read_msg() == (b"x", False)
     assert messages(caplog, logging.DEBUG) == [
         f"<test> --> message: {se.msg.MsgSeq.data_in} length: {len(MAGIC) + 1}"
     ]
