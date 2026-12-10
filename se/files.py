@@ -128,3 +128,26 @@ def reject_name(file_name: str | None) -> str | None:
     if path.exists() and not path.is_file():
         return None
     return str(path.with_suffix(f".rej{path.suffix}"))
+
+
+def read_available(data_file: DataFile, size: int) -> bytes:
+    """
+    Read the bytes that have arrived at the data source, up to size.
+
+    Waits until there is at least one byte, which is the difference with
+    read(), that waits for all size bytes. A serial port is read as far as it
+    reports bytes waiting, a file or a pipe is read once.
+
+    Args:
+        data_file: The data source, a serial port or a binary file.
+        size: The most bytes to read.
+
+    Returns:
+        The bytes read, which are empty at the end of the input.
+    """
+    if hasattr(data_file, "read1"):  # a buffered file, a pipe or stdin
+        return bytes(data_file.read1(size))
+    waiting = getattr(data_file, "in_waiting", None)
+    if waiting is None:
+        return bytes(data_file.read(size))
+    return bytes(data_file.read(max(1, min(size, waiting))))

@@ -136,10 +136,10 @@ DECODED_FUNCTIONS = {
 
 def read_frames(sample: str) -> list[tuple[int, bytes]]:
     frames = []
-    state: dict[str, Any] = {}
     with (GOLDEN_DIR / "rec" / f"{sample}.rec").open("rb") as rec:
+        reader = se.msg.MsgReader(rec, None, PASSIVE, {})  # type: ignore[arg-type]  # a test double
         while True:
-            msg, eof = se.msg.read_msg(rec, None, PASSIVE, state)  # type: ignore[arg-type]  # a test double
+            msg, eof = reader.read_msg()
             if msg:
                 function, data = se.msg.parse_msg(msg)[3:]
                 if function:

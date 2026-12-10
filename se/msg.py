@@ -9,6 +9,7 @@ import struct
 import time
 from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
 
+import se.files
 import se.logutils
 
 if TYPE_CHECKING:
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 logger = se.logutils.get_logger(__name__)
 
 SLEEP_INTERVAL = 0.1
+READ_SIZE = 65536  # the most bytes to read from the input at once
 
 # message constants
 magic = b"\x12\x34\x56\x79"
@@ -45,33 +47,77 @@ class MsgSeq:
     data_out = 0
 
 
-def read_msg(
-    in_file: DataFile,
-    rec_file: BinaryIO | None,
-    mode: RunMode,
-    state: dict[str, Any],
-) -> tuple[bytes, bool]:
+class MsgReader:
     """
-    Read the next message from the input file.
+    Read the messages of an input, a serial port, a file or stdin.
 
     An RS232 frame is read as the magic number, header, data and checksum in
-    turn. Any other input is read one byte at a time until the next magic
-    number is found.
-
-    Returns:
-        A tuple (msg, eof), where msg is the message without its magic number
-        and eof is True when the end of the input was reached.
+    turn. Any other input is read in chunks, whatever has arrived, and cut at
+    the magic numbers. What is read after a message stays in the reader, so
+    one reader must read the whole input.
     """
-    se.logutils.set_state(state, "passiveMode", mode.passive_mode)
-    se.logutils.set_state(state, "serialType", mode.serial_type)
-    MsgSeq.data_in += 1
-    msg = b""
-    eof = False
-    if mode.serial_type == "2":
-        # RS232
+
+    def __init__(
+        self,
+        in_file: DataFile,
+        rec_file: BinaryIO | None,
+        mode: RunMode,
+        state: dict[str, Any],
+    ) -> None:
+        """
+        Start reading the input, from its current position.
+
+        Args:
+            in_file: The input, a serial port or a file.
+            rec_file: The file to record the input to, or None.
+            mode: The run mode, see se.env.RunMode.
+            state: The state for the log, see se.logutils.set_state.
+        """
+        self._in_file = in_file
+        self._rec_file = rec_file
+        self._mode = mode
+        self._log_state = state
+        self._buf = bytearray()
+
+    def read_msg(self) -> tuple[bytes, bool]:
+        """
+        Read the next message from the input.
+
+        Returns:
+            A tuple (msg, eof), where msg is the message without its magic
+            number and eof is True when the end of the input was reached.
+        """
+        se.logutils.set_state(
+            self._log_state, "passiveMode", self._mode.passive_mode
+        )
+        se.logutils.set_state(
+            self._log_state, "serialType", self._mode.serial_type
+        )
+        MsgSeq.data_in += 1
+        if self._mode.serial_type == "2":
+            (msg, eof) = self._read_rs232_frame()
+        else:
+            (msg, eof) = self._read_to_magic()
+        if len(msg) > 0:  # don't log zero length messages
+            logger.message(
+                "-->", MsgSeq.data_in, magic + msg, self._in_file.name
+            )
+        return (msg, eof)
+
+    def _read_rs232_frame(self) -> tuple[bytes, bool]:
+        """
+        Read an RS232 frame, by the length in its header.
+
+        Returns:
+            A tuple (msg, eof), as for read_msg.
+        """
         # read the magic number and header
         msg = read_bytes(
-            in_file, rec_file, MAGIC_LEN + MSG_HDR_LEN, mode, state
+            self._in_file,
+            self._rec_file,
+            MAGIC_LEN + MSG_HDR_LEN,
+            self._mode,
+            self._log_state,
         )
         if len(msg) < MAGIC_LEN + MSG_HDR_LEN:  # end of file in the header
             return (b"", True)
@@ -80,23 +126,56 @@ def read_msg(
         )
         # read the data and checksum
         msg += read_bytes(
-            in_file, rec_file, data_len + CHECKSUM_LEN, mode, state
+            self._in_file,
+            self._rec_file,
+            data_len + CHECKSUM_LEN,
+            self._mode,
+            self._log_state,
         )
-        msg = msg[MAGIC_LEN:]  # strip the magic number from the beginning
-    else:
-        # RS485, or a file or stdin
-        # read 1 byte at a time until the next magic number
-        while msg[-MAGIC_LEN:] != magic:
-            next_byte = read_bytes(in_file, rec_file, 1, mode, state)
-            if not next_byte:  # end of file
-                eof = True
-                msg += magic  # append a magic number to end the loop
-            else:
-                msg += next_byte
-        msg = msg[:-MAGIC_LEN]  # strip the magic number from the end
-    if len(msg) > 0:  # don't log zero length messages
-        logger.message("-->", MsgSeq.data_in, magic + msg, in_file.name)
-    return (msg, eof)
+        return (msg[MAGIC_LEN:], False)  # without the magic number
+
+    def _read_to_magic(self) -> tuple[bytes, bool]:
+        """
+        Read up to the next magic number, or to the end of the input.
+
+        Returns:
+            A tuple (msg, eof), as for read_msg.
+        """
+        while True:
+            index = self._buf.find(magic)
+            if index >= 0:
+                msg = bytes(self._buf[:index])
+                del self._buf[: index + MAGIC_LEN]
+                return (msg, False)
+            chunk = self._read_chunk()
+            if not chunk:  # end of file
+                msg = bytes(self._buf)
+                self._buf.clear()
+                return (msg, True)
+            self._buf += chunk
+
+    def _read_chunk(self) -> bytes:
+        """
+        Read the bytes that have arrived, and record them.
+
+        When following a growing file, waits for more data at the end of the
+        file. Read and write errors are raised, as they are not the end of the
+        data.
+
+        Returns:
+            The bytes read, or b"" at the end of the input.
+        """
+        chunk = se.files.read_available(self._in_file, READ_SIZE)
+        while not chunk and self._mode.following:  # at eof wait for more data
+            time.sleep(SLEEP_INTERVAL)
+            chunk = se.files.read_available(self._in_file, READ_SIZE)
+        if chunk:
+            record_msg(chunk, self._rec_file)
+            # keep the last byte read at the end of the file
+            se.logutils.set_state(
+                self._log_state, "lastByteRead", f"{chunk[-1]:02x}"
+            )
+        return chunk
 
 
 def read_bytes(

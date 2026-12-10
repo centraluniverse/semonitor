@@ -276,3 +276,93 @@ def test_close_out_files_closes_the_reject_file(
 
         assert rej_file.closed
     assert messages() == [f"closing {workdir / 'data.rej.rec'}"]
+
+
+# --- read_available -----------------------------------------------------------
+
+
+class ReadOnly:
+    """A data source with only read, as a pipe or stdin may be."""
+
+    name = "<read-only>"
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.asked: list[Any] = []
+
+    def read(self, size: int) -> bytes:
+        self.asked.append(size)
+        (head, self.data) = (self.data[:size], self.data[size:])
+        return head
+
+
+class Waiting(ReadOnly):
+    """A serial-like source that reports the bytes waiting, as pyserial does."""
+
+    @property
+    def in_waiting(self) -> int:
+        return len(self.data)
+
+
+def test_read_available_reads_up_to_size_from_a_buffered_file() -> None:
+    data_file = io.BufferedReader(io.BytesIO(b"abcdef"))
+
+    assert files.read_available(data_file, 4) == b"abcd"
+    assert files.read_available(data_file, 4) == b"ef"
+
+
+class Buffered(ReadOnly):
+    """A buffered pipe, where read waits for all the bytes it is asked for."""
+
+    read1 = ReadOnly.read
+
+    def read(self, _size: Any) -> None:  # type: ignore[override]  # it only raises
+        msg = "read waits for bytes that have not arrived"
+        raise AssertionError(msg)
+
+
+def test_read_available_does_not_wait_for_the_size_on_a_buffered_pipe() -> None:
+    assert files.read_available(Buffered(b"ab"), 4) == b"ab"  # type: ignore[arg-type]  # a test double
+
+
+def test_read_available_returns_bytes_from_a_buffered_file() -> None:
+    data_file = io.BytesIO(b"xy")
+
+    assert type(files.read_available(data_file, 8)) is bytes
+
+
+def test_read_available_reads_only_the_bytes_waiting_when_it_reports_them() -> (
+    None
+):
+    data_file = Waiting(b"abc")  # three bytes waiting, the rest not arrived
+
+    assert files.read_available(data_file, 10) == b"abc"  # type: ignore[arg-type]  # a test double
+    assert data_file.asked == [3]
+
+
+def test_read_available_caps_the_bytes_waiting_at_size() -> None:
+    data_file = Waiting(b"abcdef")
+
+    assert files.read_available(data_file, 2) == b"ab"  # type: ignore[arg-type]  # a test double
+    assert data_file.asked == [2]
+
+
+def test_read_available_asks_for_one_byte_when_none_are_waiting() -> None:
+    # the read must not ask for the size, which would wait for all of it
+    data_file = Waiting(b"")
+
+    assert files.read_available(data_file, 10) == b""  # type: ignore[arg-type]  # a test double
+    assert data_file.asked == [1]
+
+
+def test_read_available_reads_the_size_from_a_source_that_only_reads() -> None:
+    data_file = ReadOnly(b"abcdef")
+
+    assert files.read_available(data_file, 4) == b"abcd"  # type: ignore[arg-type]  # a test double
+    assert data_file.asked == [4]
+
+
+def test_read_available_gives_empty_bytes_at_the_end_of_the_source() -> None:
+    assert files.read_available(io.BytesIO(), 4) == b""
+    assert files.read_available(ReadOnly(b""), 4) == b""  # type: ignore[arg-type]  # a test double
+    assert files.read_available(Waiting(b""), 4) == b""  # type: ignore[arg-type]  # a test double
