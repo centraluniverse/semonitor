@@ -31,26 +31,54 @@ class SeArgumentParser(argparse.ArgumentParser):
         sys.exit(2)
 
 
-# get arguments from the command line and validate them
-def getArgs() -> tuple[argparse.Namespace, RunMode]:
+def validated_commands(command_str: str) -> list[list[str]]:
+    """
+    Split and validate a "/"-separated list of commands.
 
-    # argument validation functions
-    def validated_commands(command_str: str) -> list[list[str]]:
-        commands: list[list[str]] = []
-        for c in command_str.split("/"):
-            if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
-                raise argparse.ArgumentTypeError(f"Invalid command: {c}")
-            commands.append(c.split(","))
-        return commands
+    Each command is a hex function code, optionally followed by
+    comma-separated typed hex parameters (e.g. "10,b01,h0002").
 
-    def validated_slaves(slave_str: str) -> list[str]:
-        slaves = []
-        for s in slave_str.split(","):
-            if not re.match(r"^[0-9a-fA-F]+$", s):
-                raise argparse.ArgumentTypeError(f"Invalid slave ID: {s}")
-            slaves.append(s)
-        return slaves
+    Args:
+        command_str: The "/"-separated list of commands.
 
+    Returns:
+        A list with a list of strings for each command: its function code,
+        followed by its parameters.
+
+    Raises:
+        argparse.ArgumentTypeError: If a command is malformed.
+    """
+    commands: list[list[str]] = []
+    for c in command_str.split("/"):
+        if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
+            raise argparse.ArgumentTypeError(f"Invalid command: {c}")
+        commands.append(c.split(","))
+    return commands
+
+
+def validated_slaves(slave_str: str) -> list[str]:
+    """
+    Split and validate a comma-separated list of hex slave IDs.
+
+    Args:
+        slave_str: The comma-separated list of slave IDs.
+
+    Returns:
+        The list of slave IDs, as strings.
+
+    Raises:
+        argparse.ArgumentTypeError: If a slave ID is not hexadecimal.
+    """
+    slaves = []
+    for s in slave_str.split(","):
+        if not re.match(r"^[0-9a-fA-F]+$", s):
+            raise argparse.ArgumentTypeError(f"Invalid slave ID: {s}")
+        slaves.append(s)
+    return slaves
+
+
+# the parser of the command line
+def _make_parser() -> SeArgumentParser:
     parser = SeArgumentParser(
         description="Parse Solaredge data to extract inverter and optimizer telemetry",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -137,9 +165,11 @@ def getArgs() -> tuple[argparse.Namespace, RunMode]:
         help="input filename or serial port",
     )
 
-    args = parser.parse_args()
+    return parser
 
-    # configure logging
+
+# configure the logging of the root logger
+def _configure_logging(args: argparse.Namespace) -> None:
     stream_formatter = logging.Formatter("%(message)s")
     file_formatter = logging.Formatter(
         "%(asctime)s %(message)s", datefmt="%b %d %H:%M:%S"
@@ -173,10 +203,10 @@ def getArgs() -> tuple[argparse.Namespace, RunMode]:
     root_logger.setLevel(level)
     root_logger.addHandler(handler)
 
-    serialDevice = False
-    passiveMode = True
 
-    # data source validation
+# find out if the data source is a serial device
+def _is_serial_device(args: argparse.Namespace) -> bool:
+    serial_device = False
     if args.datasource == "-":
         args.datasource = "stdin"
     elif args.datasource != "stdin":
@@ -191,15 +221,21 @@ def getArgs() -> tuple[argparse.Namespace, RunMode]:
             )
             for p in serial_ports
         )
-        serialDevice = args.datasource in serial_port_names
+        serial_device = args.datasource in serial_port_names
+    return serial_device
 
-    # serial device validation
-    if serialDevice:
-        serialDevice = True
+
+# validate the serial device
+# NB The mode of an RS232 device is not made active here, see Issue #12
+def _validate_serial(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    *,
+    serial_device: bool,
+) -> None:
+    if serial_device:
         args.following = True
-        if args.type == "2":
-            passiveMode = False
-        elif args.type != "4":
+        if args.type not in ["2", "4"]:
             parser.error(
                 "Input device type 2 or 4 must be specified for serial device"
             )
@@ -211,9 +247,13 @@ def getArgs() -> tuple[argparse.Namespace, RunMode]:
             + "Input device types 2 and 4 are only valid for a serial device"
         )
 
-    # master mode validation
+
+# validate the master and command mode, and return if the mode is passive
+def _validate_mode(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> bool:
     if args.master:
-        passiveMode = False
+        passive_mode = False
         if args.type != "4":
             parser.error("Master mode only allowed with RS485 serial device")
         if len(args.slaves) < 1:
@@ -221,17 +261,20 @@ def getArgs() -> tuple[argparse.Namespace, RunMode]:
                 "At least one slave address must be specified for master mode"
             )
     else:
-        passiveMode = True
+        passive_mode = True
 
     # command mode validation
     if args.commands:
-        passiveMode = False
+        passive_mode = False
         if len(args.slaves) != 1:
             parser.error(
                 "Exactly one slave address must be specified for command mode"
             )
+    return passive_mode
 
-    # print out the arguments and options
+
+# print out the arguments and options
+def _log_arguments(args: argparse.Namespace) -> None:
     for k, v in sorted(vars(args).items()):
         value = v
         if k == "commands":
@@ -242,7 +285,29 @@ def getArgs() -> tuple[argparse.Namespace, RunMode]:
             value = ",".join(slave for slave in v)
         logger.info("%s: %s", k, value)
 
+
+# get arguments from the command line and validate them
+def getArgs() -> tuple[argparse.Namespace, RunMode]:
+    """
+    Get the arguments from the command line and validate them.
+
+    Also configures logging from the verbosity option.
+
+    Returns:
+        A tuple (args, mode), where args is the parsed namespace and mode is
+        the RunMode derived from it.
+    """
+    parser = _make_parser()
+    args = parser.parse_args()
+    _configure_logging(args)
+    serial_device = _is_serial_device(args)
+    _validate_serial(parser, args, serial_device=serial_device)
+    passive_mode = _validate_mode(parser, args)
+    _log_arguments(args)
+
     return (
         args,
-        RunMode(serialDevice, args.type, passiveMode, args.master, args.follow),
+        RunMode(
+            serial_device, args.type, passive_mode, args.master, args.follow
+        ),
     )
