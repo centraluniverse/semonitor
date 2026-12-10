@@ -40,7 +40,67 @@ class SeArgumentParser(argparse.ArgumentParser):
         sys.exit(2)
 
 
+def validated_commands(command_str):
+    """
+    Split and validate a "/"-separated list of commands.
+
+    Each command is a hex function code, optionally followed by
+    comma-separated typed hex parameters (e.g. "10,b01,h0002").
+
+    Args:
+        command_str: The "/"-separated list of commands.
+
+    Returns:
+        A list with a list of strings for each command: its function code,
+        followed by its parameters.
+
+    Raises:
+        argparse.ArgumentTypeError: If a command is malformed.
+    """
+    commands = []
+    for c in command_str.split("/"):
+        if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
+            raise argparse.ArgumentTypeError(f"Invalid command: {c}")
+        commands.append(c.split(","))
+    return commands
+
+
+def validated_slaves(slave_str):
+    """
+    Split and validate a comma-separated list of hex slave IDs.
+
+    Args:
+        slave_str: The comma-separated list of slave IDs.
+
+    Returns:
+        The list of slave IDs, as strings.
+
+    Raises:
+        argparse.ArgumentTypeError: If a slave ID is not hexadecimal.
+    """
+    slaves = []
+    for s in slave_str.split(","):
+        if not re.match(r"^[0-9a-fA-F]+$", s):
+            raise argparse.ArgumentTypeError(f"Invalid slave ID: {s}")
+        slaves.append(s)
+    return slaves
+
+
 def validated_watts(watts_str, max_watts, what):
+    """
+    Validate a power in watts.
+
+    Args:
+        watts_str: The power as the user gave it.
+        max_watts: The upper bound of the power, in watts.
+        what: What the power is, for the error message.
+
+    Returns:
+        The power, as a float: 0 < watts <= max_watts.
+
+    Raises:
+        argparse.ArgumentTypeError: If the power is not a number in range.
+    """
     try:
         watts = float(watts_str)
     except ValueError:
@@ -52,9 +112,20 @@ def validated_watts(watts_str, max_watts, what):
     return watts
 
 
-# [ID=]WATTS[:OPTWATTS][,[ID=]WATTS[:OPTWATTS]...]:
-# returns {ID or None: (watts, optimizer watts or None)}
 def validated_rated_power(rated_str):
+    """
+    Split and validate a list of rated powers, [ID=]WATTS[:OPTWATTS],...
+
+    Args:
+        rated_str: The comma-separated list of rated powers.
+
+    Returns:
+        A dict of the inverter ID, or None for all other inverters, to the
+        (watts, optimizer watts or None) of the inverter and its optimizers.
+
+    Raises:
+        argparse.ArgumentTypeError: If an entry is malformed or given twice.
+    """
     rated = {}
     for part in rated_str.split(","):
         inv_id, sep, power_str = part.rpartition("=")
@@ -87,6 +158,8 @@ def validated_rated_power(rated_str):
 
 
 class OnceAction(argparse.Action):
+    """An option that may be given only once."""
+
     def __call__(self, parser, namespace, values, option_string=None):
         """Store the value, or report an error when the option was given."""
         if getattr(namespace, self.dest) is not None:
@@ -94,26 +167,8 @@ class OnceAction(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-# get arguments from the command line and validate them
-def getArgs():
-
-    # argument validation functions
-    def validated_commands(command_str):
-        commands = []
-        for c in command_str.split("/"):
-            if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
-                raise argparse.ArgumentTypeError(f"Invalid command: {c}")
-            commands.append(c.split(","))
-        return commands
-
-    def validated_slaves(slave_str):
-        slaves = []
-        for s in slave_str.split(","):
-            if not re.match(r"^[0-9a-fA-F]+$", s):
-                raise argparse.ArgumentTypeError(f"Invalid slave ID: {s}")
-            slaves.append(s)
-        return slaves
-
+# the parser of the command line
+def _make_parser():
     parser = SeArgumentParser(
         description="Parse Solaredge data to extract inverter and optimizer telemetry",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -218,12 +273,11 @@ def getArgs():
         help="input filename or serial port",
     )
 
-    args = parser.parse_args()
+    return parser
 
-    if args.rated_power is None:
-        args.rated_power = {}
 
-    # configure logging
+# configure the logging of the root logger
+def _configure_logging(args):
     stream_formatter = logging.Formatter("%(message)s")
     file_formatter = logging.Formatter(
         "%(asctime)s %(message)s", datefmt="%b %d %H:%M:%S"
@@ -256,10 +310,10 @@ def getArgs():
     root_logger.setLevel(level)
     root_logger.addHandler(handler)
 
-    serialDevice = False
-    passiveMode = True
 
-    # data source validation
+# find out if the data source is a serial device
+def _is_serial_device(args):
+    serial_device = False
     if args.datasource == "-":
         args.datasource = "stdin"
     elif args.datasource != "stdin":
@@ -274,15 +328,16 @@ def getArgs():
             )
             for p in serial_ports
         )
-        serialDevice = args.datasource in serial_port_names
+        serial_device = args.datasource in serial_port_names
+    return serial_device
 
-    # serial device validation
-    if serialDevice:
-        serialDevice = True
+
+# validate the serial device
+# NB The mode of an RS232 device is not made active here, see Issue #12
+def _validate_serial(parser, args, *, serial_device):
+    if serial_device:
         args.following = True
-        if args.type == "2":
-            passiveMode = False
-        elif args.type != "4":
+        if args.type not in ["2", "4"]:
             parser.error(
                 "Input device type 2 or 4 must be specified for serial device"
             )
@@ -294,9 +349,11 @@ def getArgs():
             + "Input device types 2 and 4 are only valid for a serial device"
         )
 
-    # master mode validation
+
+# validate the master and command mode, and return if the mode is passive
+def _validate_mode(parser, args):
     if args.master:
-        passiveMode = False
+        passive_mode = False
         if args.type != "4":
             parser.error("Master mode only allowed with RS485 serial device")
         if len(args.slaves) < 1:
@@ -304,17 +361,20 @@ def getArgs():
                 "At least one slave address must be specified for master mode"
             )
     else:
-        passiveMode = True
+        passive_mode = True
 
     # command mode validation
     if args.commands:
-        passiveMode = False
+        passive_mode = False
         if len(args.slaves) != 1:
             parser.error(
                 "Exactly one slave address must be specified for command mode"
             )
+    return passive_mode
 
-    # print out the arguments and options
+
+# print out the arguments and options
+def _log_arguments(args):
     for k, v in sorted(vars(args).items()):
         value = v
         if k == "commands":
@@ -330,7 +390,31 @@ def getArgs():
             )
         logger.info("%s: %s", k, value)
 
+
+# get arguments from the command line and validate them
+def getArgs():
+    """
+    Get the arguments from the command line and validate them.
+
+    Also configures logging from the verbosity option.
+
+    Returns:
+        A tuple (args, mode), where args is the parsed namespace and mode is
+        the RunMode derived from it.
+    """
+    parser = _make_parser()
+    args = parser.parse_args()
+    if args.rated_power is None:
+        args.rated_power = {}
+    _configure_logging(args)
+    serial_device = _is_serial_device(args)
+    _validate_serial(parser, args, serial_device=serial_device)
+    passive_mode = _validate_mode(parser, args)
+    _log_arguments(args)
+
     return (
         args,
-        RunMode(serialDevice, args.type, passiveMode, args.master, args.follow),
+        RunMode(
+            serial_device, args.type, passive_mode, args.master, args.follow
+        ),
     )
