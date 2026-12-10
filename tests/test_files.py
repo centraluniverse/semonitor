@@ -248,3 +248,77 @@ def test_close_out_files_closes_the_reject_file(workdir, messages):
 
         assert rej_file.closed
     assert messages() == [f"closing {workdir / 'data.rej.rec'}"]
+
+
+# --- read_available -----------------------------------------------------------
+
+
+class ReadOnly:
+    """A data source with only read, as a pipe or stdin may be."""
+
+    name = "<read-only>"
+
+    def __init__(self, data):
+        self.data = data
+        self.asked = []
+
+    def read(self, size):
+        self.asked.append(size)
+        (head, self.data) = (self.data[:size], self.data[size:])
+        return head
+
+
+class Waiting(ReadOnly):
+    """A serial-like source that reports the bytes waiting, as pyserial does."""
+
+    @property
+    def in_waiting(self):
+        return len(self.data)
+
+
+def test_read_available_reads_up_to_size_from_a_buffered_file():
+    data_file = io.BufferedReader(io.BytesIO(b"abcdef"))
+
+    assert files.read_available(data_file, 4) == b"abcd"
+    assert files.read_available(data_file, 4) == b"ef"
+
+
+def test_read_available_returns_bytes_from_a_buffered_file():
+    data_file = io.BytesIO(b"xy")
+
+    assert type(files.read_available(data_file, 8)) is bytes
+
+
+def test_read_available_reads_only_the_bytes_waiting_when_it_reports_them():
+    data_file = Waiting(b"abc")  # three bytes waiting, the rest not arrived
+
+    assert files.read_available(data_file, 10) == b"abc"
+    assert data_file.asked == [3]
+
+
+def test_read_available_caps_the_bytes_waiting_at_size():
+    data_file = Waiting(b"abcdef")
+
+    assert files.read_available(data_file, 2) == b"ab"
+    assert data_file.asked == [2]
+
+
+def test_read_available_asks_for_one_byte_when_none_are_waiting():
+    # the read must not ask for the size, which would wait for all of it
+    data_file = Waiting(b"")
+
+    assert files.read_available(data_file, 10) == b""
+    assert data_file.asked == [1]
+
+
+def test_read_available_reads_the_size_from_a_source_that_only_reads():
+    data_file = ReadOnly(b"abcdef")
+
+    assert files.read_available(data_file, 4) == b"abcd"
+    assert data_file.asked == [4]
+
+
+def test_read_available_gives_empty_bytes_at_the_end_of_the_source():
+    assert files.read_available(io.BytesIO(), 4) == b""
+    assert files.read_available(ReadOnly(b""), 4) == b""
+    assert files.read_available(Waiting(b""), 4) == b""
