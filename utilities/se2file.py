@@ -119,7 +119,7 @@ def main():
                 lcnt = 0
                 if debug:
                     curtime = dt.datetime.now().astimezone()
-                    curstr = curtime.strftime("%Y-%m-%d-%H:%m:%s")
+                    curstr = curtime.strftime("%Y-%m-%d-%H:%M:%S")
                     sys.stderr.write(f"Looped {lreport} times at {curstr}\n")
 
 
