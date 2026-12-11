@@ -2117,6 +2117,46 @@ def test_a_damaged_length_is_repaired_when_the_line_is_quiet_after_it(
     assert b"".join(msg for (msg, _eof) in results) == telegram + GOOD
 
 
+class ArrivingSerial(SerialFake):
+    """A serial port at a baud rate, the rest arriving after a quiet poll."""
+
+    baudrate = 115200
+
+    def __init__(self, data: bytes, later: bytes) -> None:
+        super().__init__(data)
+        self.later = later
+        self.quiet = 0
+
+    @property
+    def in_waiting(self) -> int:
+        if not self.data:
+            self.quiet += 1
+            if self.quiet == 2:  # the line was quiet once before the rest
+                (self.data, self.later) = (self.later, b"")
+        return len(self.data)
+
+
+def test_a_damaged_length_waits_for_the_bytes_while_the_line_is_busy() -> None:
+    # the last byte of the frame arrives after the first bytes are read
+    rx = corrupt(GOOD, 0, 0x01)
+    serial = ArrivingSerial(MAGIC + rx[:20], rx[20:])
+
+    results = read_all(new_reader(serial, repair=LENGTH_ONLY))
+
+    assert results == [(GOOD, False), (b"", True)]
+
+
+def test_a_damaged_length_in_a_later_frame_waits_while_the_line_is_busy() -> (
+    None
+):
+    rx = corrupt(GOOD, 0, 0x01)
+    serial = ArrivingSerial(MAGIC + GOOD + rx[:20], rx[20:])
+
+    results = read_all(new_reader(serial, repair=LENGTH_ONLY))
+
+    assert results == [(GOOD, False), (GOOD, False), (b"", True)]
+
+
 # a later frame of a telegram, repaired only when the first frame was usable
 
 
