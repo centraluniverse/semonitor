@@ -9,6 +9,7 @@ There are a few configuration parameters.
 Originally sourced from the gist at https://gist.github.com/marcelom/4218010
 """
 
+import argparse
 import logging
 import socketserver
 import sys
@@ -45,9 +46,36 @@ class SyslogUDPHandler(socketserver.BaseRequestHandler):
         logger.info(str(data))
 
 
+def parse_args(argv=None):
+    """
+    Parse the command line.
+
+    Args:
+        argv: The command line arguments to use, or None for those of the
+            process.
+
+    Returns:
+        The parsed arguments.
+    """
+    parser = argparse.ArgumentParser(
+        description="Receive UDP syslog messages and log them to a file.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "-H",
+        "--host",
+        dest="host",
+        default=HOST,
+        metavar="HOST",
+        help="address to listen on, 0.0.0.0 for every interface",
+    )
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
+    args = parse_args()
     try:
-        server = socketserver.UDPServer((HOST, PORT), SyslogUDPHandler)
+        server = socketserver.UDPServer((args.host, PORT), SyslogUDPHandler)
         server.serve_forever(poll_interval=0.5)
     except OSError, SystemExit:
         raise
