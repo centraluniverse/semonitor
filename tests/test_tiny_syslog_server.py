@@ -38,12 +38,14 @@ def root_logging() -> Iterator[logging.Logger]:
 def load(
     root_logging: logging.Logger, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[..., Any]:
-    def run(run_name: str = "tiny_syslog_server") -> dict[str, Any]:
+    def run(
+        run_name: str = "tiny_syslog_server", args: list[str] | tuple[()] = ()
+    ) -> dict[str, Any]:
         # pytest adds its own handlers to the root logger during the test, and
         # logging.basicConfig does nothing when there are handlers.
         for handler in root_logging.handlers[:]:
             root_logging.removeHandler(handler)
-        monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+        monkeypatch.setattr(sys, "argv", [str(SCRIPT), *args])
         return runpy.run_path(str(SCRIPT), run_name=run_name)
 
     return run
@@ -225,6 +227,22 @@ def test_main_serves_the_handler_on_the_configured_address(
     assert server.address == (namespace["HOST"], namespace["PORT"])
     assert server.handler is namespace["SyslogUDPHandler"]
     assert server.poll_interval == 0.5
+
+
+@pytest.mark.parametrize("option", ["-H", "--host"])
+def test_main_listens_on_the_given_host(
+    load: Callable[..., Any], fake_server: Any, option: str
+) -> None:
+    namespace = load("__main__", [option, "0.0.0.0"])  # noqa: S104  # nothing listens, the server is a fake
+
+    (server,) = fake_server.created
+    assert server.address == ("0.0.0.0", namespace["PORT"])  # noqa: S104  # nothing listens, the server is a fake
+
+
+def test_the_host_defaults_to_localhost(load: Callable[..., Any]) -> None:
+    namespace = load()
+
+    assert namespace["parse_args"]([]).host == "127.0.0.1"
 
 
 def test_importing_does_not_start_a_server(
