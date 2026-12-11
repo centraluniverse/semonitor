@@ -195,12 +195,9 @@ the devices are nested in those sections is described in
 [README.ParseDevice.md](README.ParseDevice.md#the-json-lines-of-semonitor).
 
 
-The only deviation from standard JSON (RFC 8259) is that numbers can be `NaN`,
-`Infinity` and `-Infinity` (in practice only `NaN` is seen, for values that are
-not valid), which Python's `json` module reads and writes by default
-(`allow_nan=True`). A strict parser, such as `JSON.parse`, refuses these. In
-Python, `json.loads(line)` just works, and `json.loads(line,
-parse_constant=...)` can be used to turn them into something else
+Every line is standard JSON (RFC 8259). A value that the inverter does not
+report is `null`: the firmware sends the lowest float (-3.4028235e+38) for
+it, which semonitor writes as `null`, as it is not a measurement.
 
 
 ### semonitor.py

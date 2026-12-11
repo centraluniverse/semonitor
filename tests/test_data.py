@@ -34,8 +34,8 @@ STAMP_ASC = "Fri Jan  2 01:01:01 1970"
 # Input: a device ID with the extra bit (0x00800000) set, and its parsed form.
 RAW_ID = 0x7F904920
 PARSED_ID = "7F104920"
-# Input: the "not populated" float, which some fields turn into a nan.
-FLOAT_NAN = struct.pack("<L", 0xFF7FFFFF)
+# Input: the "not populated" float, NO_VALUE.
+FLOAT_NO_VALUE = struct.pack("<L", 0xFF7FFFFF)
 
 # The mode to read a recording like a serial device without a master does.
 LISTENER = types.SimpleNamespace(
@@ -575,19 +575,18 @@ def test_single_phase_inverter_ignores_trailing_bytes() -> None:
     assert parsed["inverters"] == {PARSED_ID: EXPECTED_INVERTER}
 
 
-def test_single_phase_inverter_with_unpopulated_pmax_has_a_nan_pmax() -> None:
+def test_single_phase_inverter_with_unpopulated_pmax_has_no_value_pmax() -> (
+    None
+):
     values = inverter_values()
-    # An unpopulated float is the lowest float, which is not what it means.
-    values[18] = struct.unpack("<f", FLOAT_NAN)[0]
-    assert values[18] < -3e38
+    values[18] = struct.unpack("<f", FLOAT_NO_VALUE)[0]
 
     parsed = se.data.parse_device_data(
         device(0x0010, RAW_ID, pack_fields(se.dataparams.INV_IN_FMT, values))
     )
 
     inverter = parsed["inverters"][PARSED_ID]
-    pmax = inverter.pop("Pmax")
-    assert math.isnan(pmax)
+    assert inverter.pop("Pmax") == se.dataparams.NO_VALUE
     assert inverter == {
         key: value for key, value in EXPECTED_INVERTER.items() if key != "Pmax"
     }
@@ -966,11 +965,6 @@ def test_write_data_writes_non_ascii_as_escapes_that_latin_1_can_hold() -> None:
     assert json.loads(out.getvalue()) == {"name": "\u00e9\u20ac"}
 
 
-# The target: a NaN (a value that is not reported) is written as JSON null, as
-# NaN is not valid JSON. Later NO_VALUE replaces the NaN inside; the output
-# stays null. Until then the NaN is written as is.
-# strict: an unexpected pass means the target is reached; drop the marker.
-@pytest.mark.xfail(reason="json.dumps writes NaN as is", strict=True)
 def test_write_data_writes_nan_as_null() -> None:
     out = io.BytesIO()
 
@@ -984,6 +978,16 @@ def test_write_data_writes_nan_as_null() -> None:
         "b": [1.5, None],
         "c": {"d": None},
     }
+
+
+def test_write_data_writes_no_value_and_infinity_as_null() -> None:
+    out = io.BytesIO()
+
+    se.data.write_data(
+        {"a": se.dataparams.NO_VALUE, "b": [math.inf, -math.inf, 1.5]}, out
+    )
+
+    assert out.getvalue() == b'{"a": null, "b": [null, null, 1.5]}\n'
 
 
 def test_write_data_flushes_the_file() -> None:
@@ -1305,13 +1309,6 @@ check_values = se.data.check_values
 INF = math.inf
 NAN = math.nan
 
-# The target: data.py hands on NO_VALUE as is, and Pmax accepts it, not NaN.
-# Until then data.py converts NO_VALUE to NaN, which Pmax accepts.
-# strict: an unexpected pass means the target is reached; drop the marker.
-TARGET_NO_NAN = pytest.mark.xfail(
-    reason="data.py still converts NO_VALUE to NaN", strict=True
-)
-
 
 def devices(kind: str, field: str, value: float) -> dict[str, Any]:
     """Return the decoded devices with one device of kind, holding the value."""
@@ -1390,7 +1387,6 @@ def test_each_limit_accepts_its_bounds_and_flags_the_values_past_them(
             "Pmax",
             se.dataparams.NO_VALUE,
             id="float-pmax",
-            marks=TARGET_NO_NAN,
         ),
     ],
 )
@@ -1412,7 +1408,6 @@ def test_nan_and_inf_are_rejected_where_no_value_is_not_defined(
     assert severities(devices("inverter", "Vac", value)) == ["error"]
 
 
-@TARGET_NO_NAN
 def test_nan_is_rejected_in_a_field_that_accepts_no_value() -> None:
     assert severities(devices("inverter", "Pmax", NAN)) == ["error"]
 
@@ -1462,7 +1457,6 @@ def test_frequency_warns_outside_40_to_70_and_errors_outside_0_to_110(
             "Pmax",
             se.dataparams.NO_VALUE,
             None,
-            marks=TARGET_NO_NAN,
         ),
         ("inverter", "Pmax", 14_001.0, "error"),
         ("inverter", "Pavg", 14_001.0, "error"),

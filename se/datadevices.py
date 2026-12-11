@@ -39,10 +39,11 @@ sorts, to examining the relevant part of the pcap file using a hex editor.
 
 import binascii
 import logging
-import math
 import struct
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
+
+from se.dataparams import NO_VALUE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -51,8 +52,6 @@ logger = logging.getLogger(__name__)
 
 # Spacer field for documenting field definitions more neatly, for convenience
 sp = "\n\t\t\t\t\t\t: "
-# Create a "utility" constant, to use later to make code less verbose
-nan = float("nan")
 
 
 def is_zero(name: str) -> tuple[str, Callable[[Any], bool]]:
@@ -135,7 +134,7 @@ class ParseDevice(dict[str, Any]):
 
     # Each "definition" is itself a list, comprising:
     # [paramName, paramDefault, out (to CSV) True or False, comment]
-    # paramDefault is the value itself, e.g. 0, 0.0, "" or nan.
+    # paramDefault is the value itself, e.g. 0, 0.0, "" or NO_VALUE.
     #
     # NB *** It is (much) simpler to describe the actual derivation for a
     # particular item in Python code (within the subclass that needs it) than to
@@ -405,20 +404,8 @@ class ParseDevice(dict[str, Any]):
         # Extract the field
         if param_fmt == "hex":
             self[param_name] = raw
-        # Check for a specific value I believe should be read as NaN
-        # In little endian format '\xff\xff\x7f\xff' unpacks as
-        # -3.402...*10**38.
-        # But the SolarEdge messages seem to use it to signify "not reported".
-        # In all the cases I have encountered it makes more sense to interpret
-        # this particular float value as NaN rather than as a very large
-        # negative number, so that is what I do below.
-        # Note that if unpacked in **big** endian format, this special value
-        # actually unpacks as NaN.
-        # I suspect a legacy "bug" somewhere in the SolarEdge messages, but in
-        # the meantime just check the bytes and fix it.
-        elif param_fmt == "f" and (raw == b"\xff\xff\x7f\xff"):
-            self[param_name] = nan
         else:
+            # A float that is not reported unpacks as NO_VALUE, and stays so.
             self[param_name] = struct.unpack("<" + param_fmt, raw)[0]
             if "s" in param_fmt:
                 # Python 3.x requires that we convert byte string to Unicode
@@ -922,7 +909,7 @@ class ParseDevice0x0022(ParseDevice):
             True,
             "W, power output to X"
             + sp
-            + "always NaN when recType=3"
+            + "always NO_VALUE when recType=3"
             + sp
             + "W, power to grid at end of interval when recType=5 (whenever TotalE2Grid is static, P2X=0)"
             + sp
@@ -944,11 +931,11 @@ class ParseDevice0x0022(ParseDevice):
             + sp
             + "W, power from grid at end of interval when recType=5 (whenever TotalEfromGrid is static, PfromX=0)"
             + sp
-            + "always NaN when recType=7"
+            + "always NO_VALUE when recType=7"
             + sp
-            + "always NaN when recType=8"
+            + "always NO_VALUE when recType=8"
             + sp
-            + "always NaN when recType=9",
+            + "always NO_VALUE when recType=9",
         ],
     ]
 
@@ -964,17 +951,15 @@ class ParseDevice0x0022(ParseDevice):
     ]
 
     def code_derivations(self) -> None:
-        """Replace the bogus large negative P2X values with NaN."""
-        # Filter out some sporadic 'NaN'-like values which appear in P2X.  The
-        # hex value is the BIG endian version of a Python NaN. Read as LITTLE
-        # endian it becomes "-3.2... 10^38" which is unlikely to be meant as a
-        # real value!
+        """Replace the bogus large negative P2X values with NO_VALUE."""
+        # Sporadic values just above NO_VALUE appear in P2X, which are unlikely
+        # to be meant as a real value, so they are not reported either.
         # Most of these are filtered out later, but occasionally if the interval
         # is short one slips through anyway.
         # Short intervals appear to happen about once a day, perhaps when the
         # inverter is going to sleep for the night.
         if self["P2X"] < -3 * 10**38:
-            self["P2X"] = nan
+            self["P2X"] = NO_VALUE
 
     def wrap_in_ids(self) -> dict[str, Any]:
         """
@@ -1224,11 +1209,6 @@ a step towards deciphering a new se_type block, and creating a more sensible par
         return "\n".join(msg)
 
 
-def _is_nan(value: Any) -> bool:
-    """Return whether value is a float nan, which never compares equal."""
-    return isinstance(value, float) and math.isnan(value)
-
-
 def merge_update(dict1: dict[str, Any], dict2: dict[str, Any]) -> None:
     """
     Merge only the new elements of a nested dict2 into the master dict1.
@@ -1251,10 +1231,6 @@ def merge_update(dict1: dict[str, Any], dict2: dict[str, Any]) -> None:
             # We have a duplicated value being reported by se. I presume it is
             # an updated value.
             pass
-        elif _is_nan(dict1[k2]) and _is_nan(v2):
-            # A repeated nan is a duplicated value too, and nan never compares
-            # equal. Keep the new object, without a warning.
-            dict1[k2] = v2
         else:
             # We have reached the bottom of the dictionary of dictionaries
             # structure and still have no NEW identifier keys. So it looks like

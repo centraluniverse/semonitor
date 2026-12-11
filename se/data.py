@@ -28,6 +28,7 @@ from se.dataparams import (
     INV_IN_FMT_LEN,
     INV_ITEMS,
     LIMITS,
+    NO_VALUE,
     OPT_IDX,
     OPT_IN_FMT,
     OPT_IN_FMT_LEN,
@@ -376,13 +377,6 @@ def parse_device_data(data: bytes) -> dict[str, Any]:
             inv_dict[se_id] = parse_inverter_data(
                 se_id, INV_ITEMS, data[data_ptr : data_ptr + dev_len]
             )
-            # Correct odd case where SolarEdge inverter sends NaN value in
-            # opposite byte order to all other float values i.e. SolarEdge sends
-            # b'\xff\xff\x7f\xff' which in little endian format unpacks as
-            # -3.402... * 10 ** 38 but b'\xff\x7f\xff\xff' unpacks as NaN, which
-            # is the "correct" value when this byte pattern is seen.
-            if inv_dict[se_id]["Pmax"] < -3 * 10**38:
-                inv_dict[se_id]["Pmax"] = math.nan
             log_device(
                 "inverter:     ", se_type, se_id, dev_len, inv_dict[se_id]
             )
@@ -629,15 +623,40 @@ def dev_data_dict(
     return dev_dict
 
 
+def _json_value(value: Any) -> Any:
+    """
+    Return the value with every float that is not reported as None.
+
+    NO_VALUE is a float that is not reported, and so are NaN and infinity, which
+    are not valid JSON (RFC 8259) either. In JSON, these are all null.
+
+    Args:
+        value: The value, which may hold nested dicts, lists and tuples.
+
+    Returns:
+        The value, with dicts and lists copied, ready for json.dumps.
+    """
+    if isinstance(value, dict):
+        return {key: _json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
+    if isinstance(value, float) and (
+        value == NO_VALUE or not math.isfinite(value)
+    ):
+        return None
+    return value
+
+
 def write_data(msg_dict: dict[str, Any], out_file: BinaryIO | None) -> None:
     """
-    Write a message dict to out_file as one line of sorted JSON.
+    Write a message dict to out_file as one line of sorted, valid JSON.
 
+    A float that is not reported is written as null.
     Nothing is written if out_file is None or empty.
     """
     if out_file:
         OutSeq.out += 1
-        msg = json.dumps(msg_dict, sort_keys=True)
+        msg = json.dumps(_json_value(msg_dict), sort_keys=True, allow_nan=False)
         logger.data(msg)
         out_file.write(msg.encode() + b"\n")
         out_file.flush()
@@ -814,11 +833,9 @@ def set_limits(rated_power: RatedPower | None = None) -> None:
 
 def _out_of_range(value: float, rule: Limit) -> str | None:
     """Return "error", "warning" or None (in range) for a value."""
-    if math.isnan(value):
-        return None if rule.nan_ok else "error"
     if rule.no_value is not None and value == rule.no_value:
         return None
-    if not rule.lo <= value <= rule.hi:
+    if not rule.lo <= value <= rule.hi:  # NaN is never within it either
         return "error"
     if rule.warn_lo is not None and value < rule.warn_lo:
         return "warning"

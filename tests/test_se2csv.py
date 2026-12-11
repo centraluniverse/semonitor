@@ -248,11 +248,11 @@ def test_device_names_with_spaces_are_made_safe_for_file_names(
     assert (workdir / "out.Unknown_device.csv").is_file()
 
 
-def test_nan_and_infinity_from_semonitor_are_written_as_floats(
+def test_null_from_semonitor_is_written_as_an_empty_field(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # semonitor writes the values that are not populated as NaN in its json
-    row = inverter("I1", Temp=float("nan"), Vdc=float("-inf"))
+    # semonitor writes the values that are not reported as null in its json
+    row = inverter("I1", Temp=None, Vdc=None)
 
     run_se2csv(
         monkeypatch, "-p", "out", "-t", stdin=line(inverters={"I1": row})
@@ -260,5 +260,5 @@ def test_nan_and_infinity_from_semonitor_are_written_as_floats(
 
     header, data = (workdir / "out.inverters.csv").read_text().splitlines()
     fields = dict(zip(header.split(","), data.split(","), strict=True))
-    assert fields["Temp"].lower() == "nan"
-    assert fields["Vdc"].lower() == "-inf"
+    assert fields["Temp"] == ""
+    assert fields["Vdc"] == ""
