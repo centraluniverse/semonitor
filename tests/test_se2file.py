@@ -495,7 +495,6 @@ def test_debug_shows_a_new_file_name(
     assert "solardata_2016-01-01-12.json" in capsys.readouterr().err
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #32")
 def test_debug_reports_the_loop_count_with_a_readable_time(
     workdir: Path,
     se2file: Callable[..., Any],
