@@ -371,7 +371,7 @@ field is a list with 4 elements, namely:
 
 1. **paramName** - as per `field_defs`
 2. **paramDefault** - an initial default value for the field, typically
-   `0`, `0.0`, `""` or `float("nan")`
+   `0`, `0.0`, `""` or `NO_VALUE`
 3. **out** (to CSV) True or False - as per `field_defs`
 4. **comment** - as per `field_defs`
 
@@ -452,14 +452,14 @@ _derivn = [
     # recType=5 and (only) intervalData=0 (False) is Grid export / import
     [
         "0_5_TotalE2Grid",
-        nan,
+        NO_VALUE,
         True,
         "Wh, total lifetime export to grid" + sp + "matches SE LCD panel value",
     ],
     # ...
     [
         "0_5_E2X",
-        nan,
+        NO_VALUE,
         True,
         "Wh, energy exported to grid during interval"
         + sp
@@ -467,7 +467,7 @@ _derivn = [
     ],
     [
         "0_5_EfromX",
-        nan,
+        NO_VALUE,
         True,
         "Wh, energy imported from grid during interval"
         + sp
@@ -475,7 +475,7 @@ _derivn = [
     ],
     [
         "0_5_P2X",
-        nan,
+        NO_VALUE,
         True,
         "W, power to grid (at end of?) interval"
         + sp
@@ -483,7 +483,7 @@ _derivn = [
     ],
     [
         "0_5_PfromX",
-        nan,
+        NO_VALUE,
         True,
         "W, power from grid (at end of?) interval"
         + sp
@@ -505,7 +505,7 @@ In this example the *derivation* consisted of copying the raw value,
 read from the data block, into a new field with a similar name, but prefixed
 by the value of two other fields (`intervalData` and `recType`) - so if
 for example `self["intervalData"] == 0` and `self["recType"] == 5`, then
-the value of `self["0_5_PfromX"]` was changed from the default (`nan`)
+the value of `self["0_5_PfromX"]` was changed from the default (`NO_VALUE`)
 to whatever value was provided for `self["PfromX"]` in the device data
 block.
 
@@ -606,9 +606,8 @@ the device type:
 * A device that is not decoded has its raw data as hexadecimal bytes in
   `Undeciphered_data`, next to `dateTime` (seconds since the epoch), `devLen`,
   `devType`, `seId` and `seType`.
-* Values are numbers or strings. A value that is not valid is `NaN`, it is
-  not left out. `NaN` is the only deviation from standard JSON, see the
-  README.
+* Values are numbers, strings or `null`. A value that is not reported is
+  `null`, it is not left out.
 
 
 ### `merge_update`

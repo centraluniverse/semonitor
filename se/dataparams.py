@@ -330,16 +330,15 @@ NO_VALUE = -FLOAT32_MAX
 
 class Limit(NamedTuple):
     """
-    The range of a field, and the NO_VALUE and NaN it may also hold.
+    The range of a field, and the NO_VALUE it may also hold.
 
     Values outside lo..hi get severity. Values inside lo..hi but outside
     warn_lo..warn_hi (if set) are warnings. no_value, if set, is always
-    accepted.
+    accepted. NaN is never accepted.
     """
 
     lo: float
     hi: float
-    nan_ok: bool = False
     no_value: float | None = None
     warn_lo: float | None = None
     warn_hi: float | None = None
@@ -384,11 +383,10 @@ COSPHI = Limit(-1, 1, no_value=NO_VALUE)
 PAC_INVERTER = Limit(-14_000, 14_000)
 # AC power (W), 3-phase. Negative while an AC battery charges.
 PAC_INVERTER3 = Limit(-132_000, 132_000)
-# max power (W), 1-phase.. The firmware sends NO_VALUE when unset.
-# We currently translate NO_VALUE to NaN.
-PMAX_INVERTER = Limit(0, 14_000, nan_ok=True)
+# max power (W), 1-phase. The firmware sends NO_VALUE when unset.
+PMAX_INVERTER = Limit(0, 14_000, no_value=NO_VALUE)
 # max power (W), 3-phase. Spec: 120 kW, ~1.1x.
-PMAX_INVERTER3 = Limit(0, 132_000, nan_ok=True)
+PMAX_INVERTER3 = Limit(0, 132_000, no_value=NO_VALUE)
 
 # --- DC side, inverter ---
 # DC volts, 1-phase. Spec: 480 V max.

@@ -2,7 +2,6 @@ import collections
 import functools
 import json
 import logging
-import math
 import operator
 import struct
 import time
@@ -18,6 +17,7 @@ from se.datadevices import (
     ParseDeviceExplorer,
     merge_update,
 )
+from se.dataparams import NO_VALUE
 
 from .conftest import GOLDEN_DIR, SAMPLES
 
@@ -27,7 +27,7 @@ LOGGER = "se.datadevices"
 PARSED_BY_DATA = {0x0000, 0x0080, 0x0082, 0x0010, 0x0011, 0x0300}
 
 # The decoded values of some records: (recording stem, seType, recType or
-# None, expected dict). "nan" is a not reported float, as in comparable().
+# None, expected dict). None is a not reported float, as in comparable().
 DECODED = [
     (
         "Geoff99.190801.1135.test",
@@ -124,7 +124,7 @@ DECODED = [
             "Interval": 300,
             "E2X": 0,
             "EfromX": 181,
-            "P2X": "nan",
+            "P2X": None,
             "PfromX": 875.117919921875,
         },
     ),
@@ -158,7 +158,7 @@ DECODED = [
             "E2X": 0,
             "EfromX": 0,
             "P2X": 0.0,
-            "PfromX": "nan",
+            "PfromX": None,
         },
     ),
     (
@@ -331,11 +331,11 @@ def payload_of(record):
     return record[8:]
 
 
-def comparable(device):
-    return {
-        key: "nan" if isinstance(value, float) and math.isnan(value) else value
-        for key, value in device.items()
-    }
+def comparable(value):
+    """Return the value with NO_VALUE as None, as semonitor writes it (null)."""
+    if isinstance(value, dict):
+        return {key: comparable(item) for key, item in value.items()}
+    return None if value == NO_VALUE else value
 
 
 # Parsing changes the class level tables (a longer record adds to field_defs,
@@ -610,10 +610,10 @@ def test_battery_id_is_a_string_without_trailing_nulls(record):
 
 
 @pytest.mark.parametrize("record", BATTERIES)
-def test_battery_not_reported_float_is_nan(record):
+def test_battery_not_reported_float_is_no_value(record):
     dev = ParseDevice(patched(record, 60, b"\xff\xff\x7f\xff"))
 
-    assert math.isnan(dev["Temp"])
+    assert dev["Temp"] == NO_VALUE
     assert dev["BattCharge"] == ParseDevice(record)["BattCharge"]
 
 
@@ -754,16 +754,16 @@ def test_meter_consumption_record_has_interval_data_only():
 
 
 @pytest.mark.parametrize("record", meter_params(3, 9))
-def test_meter_not_reported_float_is_nan_in_both_positions(record):
+def test_meter_not_reported_float_is_no_value_in_both_positions(record):
     dev = ParseDevice(record)
 
-    assert math.isnan(dev["P2X"]) is (rec_type_of(record) == 3)
-    assert math.isnan(dev["PfromX"]) is (rec_type_of(record) == 9)
+    assert (dev["P2X"] == NO_VALUE) is (rec_type_of(record) == 3)
+    assert (dev["PfromX"] == NO_VALUE) is (rec_type_of(record) == 9)
 
 
 @pytest.mark.parametrize("record", meter_params(9))
 @pytest.mark.parametrize(
-    ("p2x", "is_nan"),
+    ("p2x", "is_no_value"),
     [
         (12.5, False),
         (-1.0e38, False),
@@ -772,13 +772,13 @@ def test_meter_not_reported_float_is_nan_in_both_positions(record):
         (-3.4e38, True),
     ],
 )
-def test_meter_power_below_minus_3e38_is_not_a_number(record, p2x, is_nan):
+def test_meter_power_below_minus_3e38_is_not_reported(record, p2x, is_no_value):
     patched_record = patched(record, METER_P2X, struct.pack("<f", p2x))
 
     dev = ParseDevice(patched_record)
 
-    assert math.isnan(dev["P2X"]) is is_nan
-    if not is_nan:
+    assert (dev["P2X"] == NO_VALUE) is is_no_value
+    if not is_no_value:
         assert dev["P2X"] == struct.unpack("<f", struct.pack("<f", p2x))[0]
 
 
@@ -1268,7 +1268,9 @@ def test_merge_of_a_repeated_device_updates_its_changed_fields(record, caplog):
 
 
 @pytest.mark.parametrize("record", METERS)
-def test_merge_of_the_same_record_again_is_silent_even_with_nan(record, caplog):
+def test_merge_of_the_same_record_again_is_silent_even_with_no_value(
+    record, caplog
+):
     master = {}
     merge_update(master, ParseDevice(record).wrap_in_ids())
 
@@ -1295,7 +1297,7 @@ def test_recorded_devices_merge_to_the_golden_devices(golden, sample):
             for key, value in json.loads(line).items()
             if key not in ("events", "inverters", "optimizers")
         }
-        assert json.dumps(merged, sort_keys=True) == json.dumps(
+        assert json.dumps(comparable(merged), sort_keys=True) == json.dumps(
             expected, sort_keys=True
         )
 

@@ -343,6 +343,49 @@ def test_without_devices_the_averages_are_zero_and_not_an_error(
     assert state["optimizers"]["stats"]["Temp"] == 0
 
 
+def test_the_statistics_leave_out_the_values_not_reported(workdir, monkeypatch):
+    run_se2state(
+        monkeypatch,
+        [
+            line(
+                {
+                    "I1": inverter(Vac=240.0, Pac=100.0, Temp=30.0),
+                    "I2": inverter(Vac=None, Pac=None, Temp=None),
+                },
+                {"O1": optimizer(Temp=None)},
+            )
+        ],
+        "-i",
+        "I1,I2",
+        "-o",
+        "state.json",
+    )
+
+    state = read_state(workdir / "state.json")
+    assert state["inverters"]["stats"]["Vac"] == pytest.approx(240.0)
+    assert state["inverters"]["stats"]["Pac"] == pytest.approx(100.0)
+    assert state["inverters"]["stats"]["Temp"] == pytest.approx(30.0)
+    assert state["optimizers"]["stats"]["Temp"] == 0
+
+
+@pytest.mark.parametrize(
+    "attrs", [{"Vmod": None}, {"Imod": None}, {"Vmod": None, "Imod": None}]
+)
+def test_the_power_of_an_optimizer_is_null_when_not_reported(
+    workdir, monkeypatch, attrs
+):
+    run_se2state(
+        monkeypatch,
+        [line(optimizers={"O1": optimizer(**attrs)})],
+        "-i",
+        "I1",
+        "-o",
+        "state.json",
+    )
+
+    assert read_state(workdir / "state.json")["optimizers"]["O1"]["Pdc"] is None
+
+
 # --- events ------------------------------------------------------------------
 
 

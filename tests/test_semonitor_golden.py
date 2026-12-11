@@ -31,21 +31,8 @@ def _reject_constant(name):
     raise ValueError(msg)
 
 
-def test_output_has_no_nan(request, run_semonitor, golden, sample):
-    # The target: a value that is not reported is null in the json, not NaN.
-    # The golden data still holds NaN for some samples, so those xfail until it
-    # is deliberately regenerated; then the marker drops out by itself.
-    # strict: an unexpected pass means the output is fixed, but the golden
-    # data is not yet.
-    if b"NaN" in golden("json", sample).read_bytes():
-        request.applymarker(
-            pytest.mark.xfail(
-                reason="the golden data still holds NaN",
-                raises=ValueError,
-                strict=True,
-            )
-        )
-
+def test_output_has_no_nan(run_semonitor, golden, sample):
+    # A value that is not reported is null in the json, not NaN.
     result = run_semonitor("-x", golden("rec", sample))
 
     assert result.returncode == 0

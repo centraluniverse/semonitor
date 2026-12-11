@@ -186,7 +186,6 @@ def test_the_base_is_prepended_with_a_dot(monkeypatch):
         {"Name": "text"},
         {"Name": ""},
         {"Undeciphered_data": "53 6f 6c"},
-        {"Pac": float("nan")},
         {"Flag": None},
         {"List": [1]},
     ],

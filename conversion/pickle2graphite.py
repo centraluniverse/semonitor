@@ -25,7 +25,6 @@ create a whole lot of new whisper files all at once.
 
 import getopt
 import json
-import math
 import pickle
 import socket
 import struct
@@ -151,23 +150,19 @@ class Pickle2Graphite(list):
                         # Weed out attributes with non numeric values (Graphite
                         # does this too, but why clog the
                         # network?)
-                        test = float(dev_attrs[dev_attr])
+                        float(dev_attrs[dev_attr])
                     except TypeError, ValueError:
-                        # It is not a numeric metric
+                        # It is not a numeric metric, or null (not reported)
                         continue
-                    if math.isnan(test):
-                        # It's a NaN!
-                        pass
-                    else:
-                        full_name = f"{base}{base_name}.{dev_attr}"
-                        # A nested tuple as per the expectations of the
-                        # pickle Graphite interface
-                        self.append(
-                            (
-                                full_name,
-                                (time_stamp, str(dev_attrs[dev_attr])),
-                            )
+                    full_name = f"{base}{base_name}.{dev_attr}"
+                    # A nested tuple as per the expectations of the
+                    # pickle Graphite interface
+                    self.append(
+                        (
+                            full_name,
+                            (time_stamp, str(dev_attrs[dev_attr])),
                         )
+                    )
 
     def send(self, graphite_socket):
         """
