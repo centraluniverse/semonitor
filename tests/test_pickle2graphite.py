@@ -144,7 +144,6 @@ def test_every_numeric_attribute_of_every_device_is_added(pickle2graphite):
     [
         {"Name": "text"},
         {"Undeciphered_data": "53 6f 6c"},
-        {"Pac": float("nan")},
         {"Pac": None},
         {"List": [1]},
     ],

@@ -16,11 +16,31 @@ from common import open_input
 initialize = False
 
 
+def reported_items(item_dict, item_attr):
+    """
+    Return the reported values of an attribute of the items in a dictionary.
+
+    The stats item, and the values that are not reported (null), are ignored.
+
+    Args:
+        item_dict: The dictionary of items.
+        item_attr: The name of the attribute.
+
+    Returns:
+        The list of the reported values.
+    """
+    return [
+        item_dict[item][item_attr]
+        for item in item_dict
+        if item != "stats" and item_dict[item][item_attr] is not None
+    ]
+
+
 def sum_items(item_dict, item_attr):
     """
     Return the sum of an attribute over the items in a dictionary.
 
-    The stats item is ignored.
+    The stats item, and the values that are not reported, are ignored.
 
     Args:
         item_dict: The dictionary of items.
@@ -29,30 +49,24 @@ def sum_items(item_dict, item_attr):
     Returns:
         The sum of the attribute.
     """
-    item_sum = 0
-    for item in item_dict:
-        if item != "stats":
-            item_sum += item_dict[item][item_attr]
-    return item_sum
+    return sum(reported_items(item_dict, item_attr))
 
 
 def avg_items(item_dict, item_attr):
     """
     Return the average of an attribute over the items in a dictionary.
 
-    The stats item is ignored.
+    The stats item, and the values that are not reported, are ignored.
 
     Args:
         item_dict: The dictionary of items.
         item_attr: The name of the attribute to average.
 
     Returns:
-        The average of the attribute, 0 when there are no items.
+        The average of the attribute, 0 when there are no reported values.
     """
-    try:
-        return sum_items(item_dict, item_attr) / (len(item_dict) - 1)
-    except ZeroDivisionError:
-        return 0
+    values = reported_items(item_dict, item_attr)
+    return sum(values) / len(values) if values else 0
 
 
 def zeroed_state(inverters=()):
@@ -118,9 +132,11 @@ with in_file:
         # compute optimizer power
         for optimizer in state_dict["optimizers"]:
             if optimizer != "stats":
+                vmod = state_dict["optimizers"][optimizer]["Vmod"]
+                imod = state_dict["optimizers"][optimizer]["Imod"]
+                # Not reported (null) when either of them is not reported
                 state_dict["optimizers"][optimizer]["Pdc"] = (
-                    state_dict["optimizers"][optimizer]["Vmod"]
-                    * state_dict["optimizers"][optimizer]["Imod"]
+                    None if vmod is None or imod is None else vmod * imod
                 )
         # compute the stats
         state_dict["inverters"]["stats"]["Vac"] = avg_items(

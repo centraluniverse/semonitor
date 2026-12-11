@@ -3,7 +3,6 @@
 
 import getopt
 import json
-import math
 import socket
 import sys
 import time
@@ -93,17 +92,14 @@ if __name__ == "__main__":
                             # Weed out attributes with non numeric values
                             # (Graphite does this too, but why clog the
                             # network?)
-                            test = float(dev_attrs[dev_attr])
+                            float(dev_attrs[dev_attr])
                         except TypeError, ValueError:
-                            # It's not a numeric metric, ignore it
+                            # It's not a numeric metric, or null (not
+                            # reported), ignore it
                             continue
-                        if math.isnan(test):
-                            # It's a NaN!
-                            pass
-                        else:
-                            full_name = f"{base}{base_name}.{dev_attr}"
-                            metric = f"{full_name} {dev_attrs[dev_attr]!s} {time_stamp}\n"
-                            graphite_socket.send(metric)
-                            time.sleep(delay)
+                        full_name = f"{base}{base_name}.{dev_attr}"
+                        metric = f"{full_name} {dev_attrs[dev_attr]!s} {time_stamp}\n"
+                        graphite_socket.send(metric)
+                        time.sleep(delay)
             json_str = in_file.readline()
     graphite_socket.close()

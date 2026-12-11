@@ -408,15 +408,15 @@ def test_a_line_without_devices_writes_nothing(make):
     assert run_writer(make(), line()).written == []
 
 
-def test_nan_fields_are_left_out(make):
+def test_null_fields_are_left_out(make):
     client = run_writer(
-        make(), line(inverters={"I1": device(Pac=1.5, Temp=float("nan"))})
+        make(), line(inverters={"I1": device(Pac=1.5, Temp=None)})
     )
 
     assert client.written[0][0]["fields"] == {"Pac": 1.5}
 
 
-def test_only_nan_floats_are_left_out(make):
+def test_only_null_fields_are_left_out(make):
     client = run_writer(
         make(),
         line(
@@ -431,7 +431,6 @@ def test_only_nan_floats_are_left_out(make):
         "Name": "x",
         "Count": 0,
         "Flag": False,
-        "N": None,
     }
 
 

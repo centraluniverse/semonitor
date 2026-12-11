@@ -14,7 +14,6 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from math import isnan
 from pathlib import Path
 from typing import Any
 
@@ -250,12 +249,9 @@ class Se2Influx:
         try:
             for hw_type in ("inverters", "optimizers"):
                 for serial, hw_data in se_data[hw_type].items():
-                    # InfluxDB does not like NaN floats, so we filter them out
-                    data = {
-                        k: v
-                        for k, v in hw_data.items()
-                        if not (isinstance(v, float) and isnan(v))
-                    }
+                    # InfluxDB has no null field, so a value that is not
+                    # reported is left out
+                    data = {k: v for k, v in hw_data.items() if v is not None}
                     utc_date = self.pop_utc_date(data)
                     data_out.append(
                         {
