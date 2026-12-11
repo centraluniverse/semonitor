@@ -751,3 +751,42 @@ def test_is_ready_follows_the_bytes_waiting_of_a_serial_like_source() -> None:
     assert files.is_ready(data_file)  # type: ignore[arg-type]  # a test double
     data_file.data = b""
     assert not files.is_ready(data_file)  # type: ignore[arg-type]  # a test double
+
+
+class Arriving(Waiting):
+    """A serial port at a baud rate, where bytes arrive after some polls."""
+
+    baudrate = 115200
+
+    def __init__(self, data: bytes, polls: int) -> None:
+        super().__init__(b"")
+        self.later = data
+        self.polls = polls
+
+    @property
+    def in_waiting(self) -> int:
+        if self.polls == 0:
+            (self.data, self.later) = (self.data + self.later, b"")
+        self.polls -= 1
+        return len(self.data)
+
+
+def test_is_ready_waits_the_character_times_for_a_byte_to_arrive() -> None:
+    data_file = Arriving(b"a", polls=2)
+
+    assert files.is_ready(data_file, 1000)  # type: ignore[arg-type]  # a test double
+
+
+def test_is_ready_is_false_when_the_line_stays_quiet() -> None:
+    data_file = Arriving(b"", polls=0)
+    start = time.monotonic()
+
+    assert not files.is_ready(data_file, 3.5)  # type: ignore[arg-type]  # a test double
+    assert time.monotonic() - start >= 3.5 * files.BITS_PER_CHAR / 115200
+
+
+def test_is_ready_does_not_wait_without_character_times_or_a_baud_rate() -> (
+    None
+):
+    assert not files.is_ready(Arriving(b"a", polls=1))  # type: ignore[arg-type]  # a test double
+    assert not files.is_ready(Waiting(b""), 1000)  # type: ignore[arg-type]  # a test double

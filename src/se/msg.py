@@ -29,6 +29,9 @@ logger = se.logutils.get_logger(__name__)
 
 SLEEP_INTERVAL = 0.1
 READ_SIZE = 65536  # the most bytes to read from the input at once
+# the character times a serial line is quiet before the optional bytes of a
+# damaged length are given up, the usual gap between frames on RS485
+QUIET_CHARS = 3.5
 # junk without a magic number is discarded in blocks of this size, so it is not
 # kept until a magic number comes
 JUNK_BLOCK = 65536
@@ -121,7 +124,9 @@ class MsgReader:
         Read until the framer has a frame, or the input has ended.
 
         The framer waits for the bytes it needs. Bytes it can do without, see
-        Framer.optional, are not waited for when the input has none waiting.
+        Framer.optional, are waited for only while they arrive: on a serial
+        port until the line is quiet for QUIET_CHARS character times, see
+        se.files.is_ready.
 
         Returns:
             A tuple (frame, eof), as for read_msg.
@@ -134,7 +139,9 @@ class MsgReader:
                 return (frame, False)
             if eof:
                 return (b"", True)
-            if self._framer.optional and not se.files.is_ready(self._in_file):
+            if self._framer.optional and not se.files.is_ready(
+                self._in_file, QUIET_CHARS
+            ):
                 starved = True
                 continue
             chunk = self._read_chunk()

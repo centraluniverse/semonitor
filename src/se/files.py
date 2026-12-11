@@ -15,6 +15,7 @@ type DataFile = BinaryIO | serial.Serial
 
 DATE_PLACEHOLDER = "__date__"
 TIME_PLACEHOLDER = "__time__"
+BITS_PER_CHAR = 10  # a start bit, 8 data bits and a stop bit
 
 
 def open_serial(in_file_name: str, baud_rate: int) -> serial.Serial:
@@ -187,15 +188,32 @@ def read_available(data_file: DataFile, size: int) -> bytes:
     return bytes(data_file.read(max(1, min(size, waiting))))
 
 
-def is_ready(data_file: DataFile) -> bool:
+def is_ready(data_file: DataFile, chars: float = 0) -> bool:
     """
     Return True unless reading the data source would wait for bytes.
 
     Only a serial port tells how many bytes are waiting. A file or a pipe
     can't, so they are said to be ready: a read waits as far as it needs to.
+    A serial port with its baud rate is given chars character times for a
+    byte to arrive, so that the line is quiet before it is said to be idle.
+
+    Args:
+        data_file: The data source, a serial port or a binary file.
+        chars: The character times to wait for a byte on a serial port.
 
     Returns:
         False if the data source has no bytes waiting, else True.
     """
     waiting = getattr(data_file, "in_waiting", None)
-    return waiting is None or waiting > 0
+    if waiting is None or waiting > 0:
+        return True
+    baud_rate = getattr(data_file, "baudrate", None)
+    if not chars or not baud_rate:
+        return False
+    char_time = BITS_PER_CHAR / baud_rate
+    deadline = time.monotonic() + chars * char_time
+    while time.monotonic() < deadline:
+        time.sleep(char_time)
+        if cast("serial.Serial", data_file).in_waiting > 0:
+            return True
+    return False
