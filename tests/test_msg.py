@@ -1750,6 +1750,35 @@ def test_a_damaged_length_reads_the_bytes_that_are_waiting():
     assert serial.asked[0] == len(MAGIC + rx + b"next")
 
 
+class ArrivingSerial(SerialFake):
+    """A serial port at a baud rate, the rest arriving after a quiet poll."""
+
+    baudrate = 115200
+
+    def __init__(self, data, later):
+        super().__init__(data)
+        self.later = later
+        self.quiet = 0
+
+    @property
+    def in_waiting(self):
+        if not self.data:
+            self.quiet += 1
+            if self.quiet == 2:  # the line was quiet once before the rest
+                (self.data, self.later) = (self.later, b"")
+        return len(self.data)
+
+
+def test_a_damaged_length_waits_for_the_bytes_while_the_line_is_busy():
+    # the last byte of the frame arrives after the first bytes are read
+    rx = corrupt(GOOD, 0, 0x01)
+    serial = ArrivingSerial(MAGIC + rx[:20], rx[20:])
+
+    results = read_all(new_reader(serial, repair=LENGTH_ONLY))
+
+    assert results == [(GOOD, False), (b"", True)]
+
+
 # a later frame of a telegram, repaired only when the first frame was usable
 
 

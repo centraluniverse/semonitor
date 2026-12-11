@@ -333,13 +333,15 @@ SolarEdge inverter performance monitoring using the SolarEdge protocol.
                          one length gives a checksum (with at most one bit
                          wrong), and not when two do. A frame after the first
                          of a telegram is repaired the same way, but only when
-                         the first frame was valid or repaired. A wrong length
-                         can still fit by chance, about (8N + 16) / 65536 of random
-                         damage, N being the data bytes of the length; the value
-                         limits reject it if its values are implausible. At the
-                         end of a run the counts of rejected and repaired
-                         messages, and of frames with implausible values, are
-                         logged.
+                         the first frame was valid or repaired. On a serial
+                         port the bytes of the longest length are waited for
+                         until the line is quiet for 3.5 character times. A
+                         wrong length can still fit by chance, about
+                         (8N + 16) / 65536 of random damage, N being the data
+                         bytes of the length; the value limits reject it if its
+                         values are implausible. At the end of a run the counts
+                         of rejected and repaired messages, and of frames with
+                         implausible values, are logged.
     -s, --slave inv[,inv,...]
                          comma delimited list of SolarEdge slave inverter IDs
     -S, --strict         drop frames with implausible values, see below
