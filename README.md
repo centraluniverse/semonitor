@@ -195,6 +195,11 @@ the devices are nested in those sections is described in
 [README.ParseDevice.md](README.ParseDevice.md#the-json-lines-of-semonitor).
 
 
+Every line is standard JSON (RFC 8259). A value that the inverter does not
+report is `null`: the firmware sends the lowest float (-3.4028235e+38) for
+it, which semonitor writes as `null`, as it is not a measurement.
+
+
 ### semonitor.py
 
 SolarEdge inverter performance monitoring using the SolarEdge protocol.
