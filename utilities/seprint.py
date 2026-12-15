@@ -3,11 +3,12 @@
 # print selected data from a JSON file
 
 import json
+import pathlib
 import sys
 
 # get program arguments and options
 try:
-    inFile = open(sys.argv[1])
+    inFile = pathlib.Path(sys.argv[1]).open()
 except:
     inFile = sys.stdin
 

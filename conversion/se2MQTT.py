@@ -18,10 +18,12 @@
 #
 # pipe output from semonitor directly into se2MQTT.py and publish to topic "/ha/value/solaredge" on server "mosquitto.domain.local" with client ID "solaredge" and user "solaredge" and password "s0lar3dg3"
 
-import json
 import getopt
-import time
+import json
+import pathlib
 import sys
+import time
+
 import paho.mqtt.client as mqtt
 
 # state values
@@ -30,7 +32,7 @@ stateDict = {"inverters": {}, "optimizers": {}}
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "c:u:p:s:t:")
 try:
-    inFile = open(args[0])
+    inFile = pathlib.Path(args[0]).open()
 except:
     inFile = sys.stdin
 for opt in opts:

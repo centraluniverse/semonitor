@@ -1,13 +1,15 @@
 # SolarEdge command line argument parsing and validation
 
-import sys
-import serial.tools.list_ports
-import math
-import re
 import argparse
-from collections import namedtuple
 import logging
 import logging.handlers
+import math
+import re
+import sys
+from collections import namedtuple
+
+import serial.tools.list_ports
+
 import se.data
 import se.logutils
 
@@ -45,9 +47,7 @@ def validated_watts(watts_str, max_watts, what):
         watts = math.nan
     if not (math.isfinite(watts) and 0 < watts <= max_watts):
         raise argparse.ArgumentTypeError(
-            "Invalid {}: {} (watts, 0 < W <= {})".format(
-                what, watts_str, max_watts
-            )
+            f"Invalid {what}: {watts_str} (watts, 0 < W <= {max_watts})"
         )
     return watts
 
@@ -61,7 +61,7 @@ def validated_rated_power(rated_str):
         if sep:
             if not re.match(r"^[0-9a-fA-F]+$", inv_id):
                 raise argparse.ArgumentTypeError(
-                    "Invalid inverter ID: {}".format(inv_id)
+                    f"Invalid inverter ID: {inv_id}"
                 )
             # the form the decoded frames carry, see parseId
             inv_id = se.data.parseId(int(inv_id, 16))
@@ -81,9 +81,7 @@ def validated_rated_power(rated_str):
                 raise argparse.ArgumentTypeError(
                     "only one bare rated power is allowed"
                 )
-            raise argparse.ArgumentTypeError(
-                "duplicate inverter ID: {}".format(inv_id)
-            )
+            raise argparse.ArgumentTypeError(f"duplicate inverter ID: {inv_id}")
         rated[inv_id] = (watts, opt_watts)
     return rated
 
@@ -92,7 +90,7 @@ class OnceAction(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         """Store the value, or report an error when the option was given."""
         if getattr(namespace, self.dest) is not None:
-            parser.error("{} may be given only once".format(option_string))
+            parser.error(f"{option_string} may be given only once")
         setattr(namespace, self.dest, values)
 
 
@@ -104,9 +102,7 @@ def getArgs():
         commands = []
         for c in command_str.split("/"):
             if not re.match(r"^[0-9a-fA-F]+(,[bhlBHL][0-9a-fA-F]+)*$", c):
-                raise argparse.ArgumentTypeError(
-                    "Invalid command: {}".format(c)
-                )
+                raise argparse.ArgumentTypeError(f"Invalid command: {c}")
             commands.append(c.split(","))
         return commands
 
@@ -114,9 +110,7 @@ def getArgs():
         slaves = []
         for s in slave_str.split(","):
             if not re.match(r"^[0-9a-fA-F]+$", s):
-                raise argparse.ArgumentTypeError(
-                    "Invalid slave ID: {}".format(s)
-                )
+                raise argparse.ArgumentTypeError(f"Invalid slave ID: {s}")
             slaves.append(s)
         return slaves
 
@@ -292,14 +286,13 @@ def getArgs():
             parser.error(
                 "Input device type 2 or 4 must be specified for serial device"
             )
-    else:
-        if args.type in ["2", "4"]:
-            parser.error(
-                args.datasource
-                + " is not a valid serial device"
-                + "\n"
-                + "Input device types 2 and 4 are only valid for a serial device"
-            )
+    elif args.type in ["2", "4"]:
+        parser.error(
+            args.datasource
+            + " is not a valid serial device"
+            + "\n"
+            + "Input device types 2 and 4 are only valid for a serial device"
+        )
 
     # master mode validation
     if args.master:

@@ -2,18 +2,19 @@
 
 # SolarEdge inverter performance monitoring using the SolarEdge protocol
 
-import time
-import threading
-import sys
-import struct
-import se.env
-import se.logutils
-import se.files
-import se.msg
-import se.data
-import se.commands
 import logging
-from builtins import bytes
+import pathlib
+import struct
+import sys
+import threading
+import time
+
+import se.commands
+import se.data
+import se.env
+import se.files
+import se.logutils
+import se.msg
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,6 @@ def readData(args, mode, state, dataFile, recFile, outFile, rejFile):
                     if args.xerror:
                         raise
                 se.logutils.setState(state, "threadLock", False)
-    return
 
 
 # process a received message
@@ -286,14 +286,14 @@ def block(state):
 # get next sequence number
 def nextSeq():
     try:
-        with open(SEQ_FILE_NAME) as seqFile:
+        with pathlib.Path(SEQ_FILE_NAME).open() as seqFile:
             seq = int(seqFile.read().rstrip("\n"))
         seq += 1
         if seq > 65535:
             seq = 1
-    except IOError:
+    except OSError:
         seq = 1
-    with open(SEQ_FILE_NAME, "w") as seqFile:
+    with pathlib.Path(SEQ_FILE_NAME).open("w") as seqFile:
         seqFile.write(str(seq) + "\n")
     return seq
 

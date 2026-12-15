@@ -974,7 +974,7 @@ def test_the_o_file_never_gets_a_rejects_file(run_semonitor):
     )
 
     assert "(discarded)" in run.stderr
-    assert sorted(p.name for p in Path(".").glob("*.rej*")) == ["out.rej.rec"]
+    assert sorted(p.name for p in Path().glob("*.rej*")) == ["out.rej.rec"]
 
 
 def test_strict_without_r_drops_the_frame_and_writes_no_rejects(run_semonitor):
@@ -984,7 +984,7 @@ def test_strict_without_r_drops_the_frame_and_writes_no_rejects(run_semonitor):
 
     assert "(discarded)" in run.stderr
     assert run.stdout == b""
-    assert not list(Path(".").glob("*.rej*"))
+    assert not list(Path().glob("*.rej*"))
 
 
 # --- readData ----------------------------------------------------------------
