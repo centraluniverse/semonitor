@@ -25,7 +25,7 @@ MASTER_THREAD_NAME = "master thread"
 MASTER_MSG_INTERVAL = 5
 MASTER_MSG_TIMEOUT = 10
 MASTER_ADDR = 0xFFFFFFFE
-SEQ_FILE_NAME = "seseq.txt"
+SEQ_FILE_NAME = "seseq.dat"
 # NACKs to an inverter before its next frame out of range is ACKed and dropped,
 # whatever the frames: a bound that no order of frames can get around
 MAX_NACKS = 3
