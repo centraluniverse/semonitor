@@ -1,9 +1,9 @@
 # SolarEdge logging and debugging
 
-import sys
 import logging
-import traceback
+import sys
 import time
+import traceback
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ def format_data(data: bytes | bytearray) -> Iterator[str]:
     line_width = 16
     for i in range(0, len(data), line_width):
         yield "data:       " + " ".join(
-            "{:02x}".format(x) for x in data[i : i + line_width]
+            f"{x:02x}" for x in data[i : i + line_width]
         )
 
 
@@ -79,7 +79,7 @@ def setState(state: dict[str, Any], item: str, value: Any) -> None:
 def dumpState(state: dict[str, Any]) -> None:
     logger = logging.getLogger(__name__)
     logger.info("state:")
-    for item in state.keys():
+    for item in state:
         logger.info(
             "      "
             + time.strftime("%H:%M:%S", time.localtime(state[item][0]))

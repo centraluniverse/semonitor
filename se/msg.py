@@ -1,13 +1,11 @@
 # SolarEdge message protocol
 
 import struct
-import os
 import time
-import datetime
-import se.logutils
-import binascii
 from builtins import bytes
 from typing import TYPE_CHECKING, Any, BinaryIO
+
+import se.logutils
 
 if TYPE_CHECKING:
     from se.env import RunMode
@@ -88,7 +86,7 @@ def readBytes(
                     inBuf = inFile.read(length)
         recordMsg(inBuf, recFile)
         se.logutils.setState(
-            state, "lastByteRead", "{:02x}".format(bytearray(inBuf)[-1])
+            state, "lastByteRead", f"{bytearray(inBuf)[-1]:02x}"
         )
         return inBuf
     # treat exceptions as end of file
@@ -104,9 +102,8 @@ def parseMsg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     ):  # throw out messages that are too short
         logger.data("Threw out a message that was too short")
         return (0, 0, 0, 0, b"")
-    else:
-        (msgSeq, fromAddr, toAddr, function, data) = validateMsg(msg)
-        return (msgSeq, fromAddr, toAddr, function, data)
+    (msgSeq, fromAddr, toAddr, function, data) = validateMsg(msg)
+    return (msgSeq, fromAddr, toAddr, function, data)
 
 
 # parse the header and validate the message

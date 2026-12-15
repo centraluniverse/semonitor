@@ -17,14 +17,16 @@ To be completely precise, I had problems when I sent an existing batch of metric
 Graphite / carbon had to create a whole lot of new whisper files all at once.
 """
 
-import json
 import getopt
-import time
-import sys
+import json
+import pathlib
+import pickle
 import socket
 import struct
-import pickle
+import sys
+import time
 from typing import Any, TextIO
+
 from common import unwrap_metricsDict
 
 try:
@@ -56,7 +58,7 @@ following = False
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "b:fh:p:")
 try:
-    inFile: TextIO = open(args[0])
+    inFile: TextIO = pathlib.Path(args[0]).open()
 except:
     inFile = sys.stdin
 for opt in opts:
@@ -126,7 +128,7 @@ class Pickle2Graphite(list[tuple[str, tuple[float, str]]]):
                             # It's a NaN!
                             pass
                         else:
-                            fullName = "{}{}.{}".format(base, baseName, devAttr)
+                            fullName = f"{base}{baseName}.{devAttr}"
                             # A nested tuple as per the expectations of the pickle Graphite interface
                             self.append(
                                 (fullName, (timeStamp, str(devAttrs[devAttr])))

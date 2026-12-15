@@ -37,7 +37,7 @@ class TimedRotatingFileHandlerUmasked(
     def _open(self) -> TextIOWrapper:  # type: ignore[return]  # nothing on an error
         prevUmask = os.umask(0o002)
         try:
-            rtv = super(TimedRotatingFileHandlerUmasked, self)._open()
+            rtv = super()._open()
             os.umask(prevUmask)
             return rtv
         except:
