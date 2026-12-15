@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 
-import time
-import os
-import sys
-import datetime
-from collections import OrderedDict
 import argparse
+import datetime
+import pathlib
+import sys
+import time
 
 
 def main():
@@ -24,7 +23,7 @@ def main():
         inFile = sys.stdin
     else:
         try:
-            inFile = open(args.infile, "r")
+            inFile = pathlib.Path(args.infile).open()
         except:
             print("We could not open %s. Exiting" % ars.infile)
             sys.exit(1)
@@ -59,8 +58,8 @@ def main():
             else:
                 curstore = curhour
             if make_daily_dir == True:
-                if not os.path.isdir(basedir + "/" + curday):
-                    os.mkdir(basedir + "/" + curday)
+                if not pathlib.Path(basedir + "/" + curday).is_dir():
+                    pathlib.Path(basedir + "/" + curday).mkdir()
                 tfname = (
                     basedir + "/" + curday + "/" + prefix + curstore + ".json"
                 )
@@ -78,7 +77,9 @@ def main():
                 writefilename = tfname
 
             if writefile is None:
-                writefile = open(writefilename, "a", buffering=filebuffersize)
+                writefile = pathlib.Path(writefilename).open(
+                    "a", buffering=filebuffersize
+                )
             writefile.write(jsonStr + "\n")
             lastwrite = curepoch
             writefile.close()

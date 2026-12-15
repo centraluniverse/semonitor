@@ -2,11 +2,13 @@
 
 # send SolarEdge performance metrics to Graphite
 
-import json
 import getopt
-import time
-import sys
+import json
+import pathlib
 import socket
+import sys
+import time
+
 from common import unwrap_metricsDict
 
 try:
@@ -36,7 +38,7 @@ delay = 0.1
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "b:h:p:")
 try:
-    inFile = open(args[0])
+    inFile = pathlib.Path(args[0]).open()
 except:
     inFile = sys.stdin
 for opt in opts:
@@ -92,10 +94,8 @@ if __name__ == "__main__":
                             # It's a NaN!
                             pass
                         else:
-                            fullName = "{}{}.{}".format(base, baseName, devAttr)
-                            metric = "{} {} {}\n".format(
-                                fullName, str(devAttrs[devAttr]), timeStamp
-                            )
+                            fullName = f"{base}{baseName}.{devAttr}"
+                            metric = f"{fullName} {devAttrs[devAttr]!s} {timeStamp}\n"
                             graphiteSocket.send(metric)
                             time.sleep(delay)
                     except ValueError:

@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import queue
-import select
 import sys
 import threading
 import types

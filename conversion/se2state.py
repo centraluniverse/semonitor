@@ -3,10 +3,11 @@
 # Maintain a file containing the current state and selected statistics
 # of SolarEdge inverters and optimizers
 
-import json
 import getopt
-import time
+import json
+import pathlib
 import sys
+import time
 
 initialize = False
 
@@ -32,14 +33,14 @@ def avgItems(itemDict, itemAttr):
 
 def writeState(stateDict, outFileName):
     # update the state file
-    with open(outFileName, "w") as outFile:
+    with pathlib.Path(outFileName).open("w") as outFile:
         json.dump(stateDict, outFile)
 
 
 # get program arguments and options
 (opts, args) = getopt.getopt(sys.argv[1:], "i:o:")
 try:
-    inFile = open(args[0])
+    inFile = pathlib.Path(args[0]).open()
 except:
     inFile = sys.stdin
 for opt in opts:
@@ -78,9 +79,9 @@ if initialize:
 else:
     # start with values from the file if it exists
     try:
-        with open(outFileName) as stateFile:
+        with pathlib.Path(outFileName).open() as stateFile:
             stateDict = json.load(stateFile)
-    except IOError:
+    except OSError:
         pass
 
 # read the input forever
@@ -113,8 +114,9 @@ while True:
     )
     Eday = sumItems(stateDict["inverters"], "Eday")
     # only update Eday if it increases
-    if Eday > stateDict["inverters"]["stats"]["Eday"]:
-        stateDict["inverters"]["stats"]["Eday"] = Eday
+    stateDict["inverters"]["stats"]["Eday"] = max(
+        stateDict["inverters"]["stats"]["Eday"], Eday
+    )
     stateDict["inverters"]["stats"]["Etot"] = sumItems(
         stateDict["inverters"], "Etot"
     )
