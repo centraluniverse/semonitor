@@ -136,8 +136,8 @@ class Se2Influx:
 
         except EndOfFile:
             logging.info("Reached end of input")
-        except Exception as e:
-            logging.exception("Error reading from stdin: %s", e)
+        except Exception:
+            logging.exception("Error reading from stdin")
 
     def writer(self) -> None:
         """
@@ -158,10 +158,8 @@ class Se2Influx:
                     self.influx_params.database,
                 )
                 db_client.create_database(self.influx_params.database)
-        except Exception as e:
-            logging.exception(
-                "Unable to connect to influxdb host or create DB: %s", e
-            )
+        except Exception:
+            logging.exception("Unable to connect to influxdb host or create DB")
             return
 
         data_points_written = 0
@@ -185,8 +183,8 @@ class Se2Influx:
 
             try:
                 se_data = json.loads(line)
-            except json.decoder.JSONDecodeError as e:
-                logging.exception("Got bad JSON data; %s -- %s", line, e)
+            except json.decoder.JSONDecodeError:
+                logging.exception("Got bad JSON data; %s", line)
                 continue
 
             data_out = []
@@ -209,15 +207,13 @@ class Se2Influx:
                             }
                         )
 
-            except KeyError as e:
+            except KeyError:
                 logging.exception(
-                    "Decoded JSON missing required fields: %s -- %s", se_data, e
+                    "Decoded JSON missing required fields: %s", se_data
                 )
 
-            except DateError as e:
-                logging.exception(
-                    "Error converting dates in JSON: %s -- %s", se_data, e
-                )
+            except DateError:
+                logging.exception("Error converting dates in JSON: %s", se_data)
 
             if not data_out:
                 continue
@@ -226,8 +222,8 @@ class Se2Influx:
                 logging.debug("Writing to influxdb: %s", data_out)
                 db_client.write_points(data_out)
                 data_points_written += len(data_out)
-            except Exception as e:
-                logging.exception("Error writing to influx db: %s", e)
+            except Exception:
+                logging.exception("Error writing to influx db")
 
     def logger(self) -> None:
         """
@@ -241,8 +237,8 @@ class Se2Influx:
         while True:
             try:
                 log_fh = pathlib.Path(self.log_path).open("a")
-            except Exception as e:
-                logging.exception("Error opening %s: %s", self.log_path, e)
+            except Exception:
+                logging.exception("Error opening %s", self.log_path)
                 return
 
             while True:
@@ -256,10 +252,8 @@ class Se2Influx:
                 try:
                     log_fh.write(line)
                     log_fh.flush()
-                except Exception as e:
-                    logging.exception(
-                        "Error writing to %s: %s", self.log_path, e
-                    )
+                except Exception:
+                    logging.exception("Error writing to %s", self.log_path)
                     return
 
                 size = os.stat(self.log_path).st_size
@@ -267,9 +261,9 @@ class Se2Influx:
                     log_fh.close()
                     try:
                         self.rotate_log()
-                    except Exception as e:
+                    except Exception:
                         logging.exception(
-                            "Failed to rotate file: %s, %s", self.log_path, e
+                            "Failed to rotate file: %s", self.log_path
                         )
                     break
 
