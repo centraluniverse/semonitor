@@ -25,7 +25,7 @@ MASTER_THREAD_NAME = "master thread"
 MASTER_MSG_INTERVAL = 5
 MASTER_MSG_TIMEOUT = 10
 MASTER_ADDR = 0xFFFFFFFE
-SEQ_FILE_NAME = "seseq.txt"
+SEQ_FILE_NAME = "seseq.dat"
 
 # global variables
 threadLock = threading.Lock()  # lock to synchronize reads and writes
