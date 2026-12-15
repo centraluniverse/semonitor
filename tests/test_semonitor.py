@@ -1191,7 +1191,7 @@ def test_next_sequence_number_fails_when_it_can_not_be_saved(
 ) -> None:
     Path(sm.SEQ_FILE_NAME).mkdir()
 
-    with pytest.raises(OSError, match=r"seseq\.txt"):
+    with pytest.raises(OSError, match=r"seseq\.dat"):
         sm.nextSeq()
 
 
