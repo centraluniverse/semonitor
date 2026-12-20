@@ -631,7 +631,7 @@ def write_data(msg_dict: dict[str, Any], out_file: BinaryIO | None) -> None:
         OutSeq.out += 1
         msg = json.dumps(msg_dict, sort_keys=True)
         logger.data(msg)
-        out_file.write(msg.encode("latin-1") + b"\n")
+        out_file.write(msg.encode() + b"\n")
         out_file.flush()
 
 
