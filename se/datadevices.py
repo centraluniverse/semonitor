@@ -433,9 +433,7 @@ class ParseDevice(dict[str, Any]):
                 # key for nested fields
                 # Required for e.g. battery IDs
                 # Remove trailing 'null' character (i.e. 0x00) at the same time
-                self[param_name] = (
-                    self[param_name].decode("utf-8").strip("\x00")
-                )
+                self[param_name] = self[param_name].decode().strip("\x00")
 
     def _format_field(self, param_name: str, out_format_fn: Any) -> None:
         """Format the value of a field in self, if it has a format."""

@@ -393,11 +393,11 @@ def parse_device_data(data: bytes) -> dict[str, Any]:
                 "event:         ", se_type, se_id, dev_len, event_dict[se_id]
             )
         else:  # unknown device type, or one that ParseDevice can handle
-            # In production, set explorer to False to prevent excessively long,
-            # mostly useless parse results for unknown device types.
+            # ParseDevice does not explore by default, which would give
+            # excessively long, mostly useless parse results for unknown
+            # device types.
             parsed_device = ParseDevice(
-                data[data_ptr - dev_hdr_len : data_ptr + dev_len],
-                explorer=False,
+                data[data_ptr - dev_hdr_len : data_ptr + dev_len]
             )
             # Add the new device attributes (wrapped in a dictionary of
             # appropriate identifiers) to the dictionary of devices
