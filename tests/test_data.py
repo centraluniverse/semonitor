@@ -201,6 +201,7 @@ def inverter_values() -> dict[int, float]:
         8: 50.0,
         11: 380.5,
         13: 123456.0,
+        16: 0.875,
         18: 5000.0,
         23: 400.5,
     }
@@ -220,6 +221,7 @@ EXPECTED_INVERTER = {
     "Freq": 50.0,
     "Vdc": 380.5,
     "Etot": 123456.0,
+    "CosPhi": 0.875,
     "Pmax": 5000.0,
     "Pac": 400.5,
 }
@@ -1471,6 +1473,28 @@ def test_frequency_warns_outside_40_to_70_and_errors_outside_0_to_110(
     ],
 )
 def test_power_limits_apply_by_kind(
+    kind: str, field: str, value: float, severity: str | None
+) -> None:
+    expected = [severity] if severity else []
+
+    assert severities(devices(kind, field, value)) == expected
+
+
+@pytest.mark.parametrize(
+    ("kind", "field"),
+    [("inverter", "CosPhi"), ("inverter3", "CosPhi2")],
+)
+@pytest.mark.parametrize(
+    ("value", "severity"),
+    [
+        (-1.0, None),
+        (1.0000001192092896, None),  # a float32 1.0 that is one step over
+        (se.dataparams.NO_VALUE, None),
+        (1.001, "error"),
+        (-1.001, "error"),
+    ],
+)
+def test_the_power_factor_is_limited_to_1(
     kind: str, field: str, value: float, severity: str | None
 ) -> None:
     expected = [severity] if severity else []
