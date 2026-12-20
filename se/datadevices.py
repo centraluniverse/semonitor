@@ -424,7 +424,7 @@ class ParseDevice(dict[str, Any]):
         # I suspect a legacy "bug" somewhere in the SolarEdge messages, but in
         # the meantime just check the bytes and fix it.
         elif param_fmt == "f" and (raw == b"\xff\xff\x7f\xff"):
-            self[param_name] = float("nan")
+            self[param_name] = nan
         else:
             self[param_name] = struct.unpack("<" + param_fmt, raw)[0]
             if "s" in param_fmt:

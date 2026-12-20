@@ -6,6 +6,7 @@ values back into bytes. Parsed device data is written out as JSON lines.
 """
 
 import json
+import math
 import struct
 import time
 from typing import TYPE_CHECKING, Any, BinaryIO
@@ -374,7 +375,7 @@ def parse_device_data(data: bytes) -> dict[str, Any]:
             # -3.402... * 10 ** 38 but b'\xff\x7f\xff\xff' unpacks as NaN, which
             # is the "correct" value when this byte pattern is seen.
             if inv_dict[se_id]["Pmax"] < -3 * 10**38:
-                inv_dict[se_id]["Pmax"] = float("nan")
+                inv_dict[se_id]["Pmax"] = math.nan
             log_device(
                 "inverter:     ", se_type, se_id, dev_len, inv_dict[se_id]
             )
