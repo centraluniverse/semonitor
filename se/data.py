@@ -546,8 +546,8 @@ def parse_optimizer_p_series_v2_data(
     data = bytearray()
     data.extend(dev_data)
     (time_stamp, uptime) = struct.unpack("<LH", dev_data[0:6])
-    vpan = 0.125 * (data[6] | (data[7] << 8 & 0x300))
-    vopt = 0.125 * (data[7] >> 2 | (data[8] << 6 & 0x3C0))
+    vpan = 0.125 * (data[6] | ((data[7] & 0x03) << 8))
+    vopt = 0.125 * (data[7] >> 2 | ((data[8] & 0x0F) << 6))
     imod = 0.00625 * (data[9] << 4 | (data[8] >> 4 & 0xF))
     eday = 0.25 * (data[11] << 8 | data[10])
     temp = 2.0 * struct.unpack("<b", dev_data[12:13])[0]
@@ -576,8 +576,8 @@ def parse_optimizer_s_series_data(
     data = bytearray()
     data.extend(dev_data)
     (time_stamp, uptime) = struct.unpack("<LH", dev_data[0:6])
-    vpan = 0.125 * (data[6] | (data[7] << 8 & 0x300))
-    vopt = 0.125 * (data[7] >> 2 | (data[8] << 6 & 0x3C0))
+    vpan = 0.125 * (data[6] | ((data[7] & 0x03) << 8))
+    vopt = 0.125 * (data[7] >> 2 | ((data[8] & 0x0F) << 6))
     imod = 0.00625 * (data[9] << 4 | (data[8] >> 4 & 0xF))
     # we don't have those fields
     eday = 0
