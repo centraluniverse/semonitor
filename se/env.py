@@ -184,21 +184,19 @@ def _make_parser() -> SeArgumentParser:
 
 def _configure_logging(args: argparse.Namespace) -> None:
     """Configure the root logger from the log file and verbosity options."""
-    stream_formatter = logging.Formatter("%(message)s")
     file_formatter = logging.Formatter(
         "%(asctime)s %(message)s", datefmt="%b %d %H:%M:%S"
     )
 
+    # only the file handler needs a format, the others keep the default one,
+    # which is the message only
     handler: logging.Handler
     if args.logfile == "syslog":
         handler = logging.handlers.SysLogHandler(address="/dev/log")
-        handler.setFormatter(stream_formatter)
     elif args.logfile == "stderr":
-        handler = logging.StreamHandler(stream=sys.stderr)
-        handler.setFormatter(stream_formatter)
+        handler = logging.StreamHandler()
     elif args.logfile == "stdout":
         handler = logging.StreamHandler(stream=sys.stdout)
-        handler.setFormatter(stream_formatter)
     elif args.logfile:
         handler = logging.FileHandler(
             args.logfile, mode="a" if args.append else "w"
