@@ -272,17 +272,10 @@ class ParseDevice(dict[str, Any]):
         def hex_line(data: bytes) -> str:
             return " ".join(f"{x:02x}" for x in data)
 
-        hex_lines = []
-        if data:
-            print_ptr = 0
-            while len(data) - print_ptr >= line_size:
-                hex_lines.append(
-                    hex_line(data[print_ptr : print_ptr + line_size])
-                )
-                print_ptr += line_size
-            if print_ptr < len(data):
-                hex_lines.append(hex_line(data[print_ptr:]))
-        return " | ".join(hex_lines)
+        return " | ".join(
+            hex_line(data[start : start + line_size])
+            for start in range(0, len(data), line_size)
+        )
 
     @staticmethod
     def unhex_data(hex_data: str) -> bytes:
