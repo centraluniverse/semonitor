@@ -570,21 +570,20 @@ class ParseDevice(dict[str, Any]):
             item_line.format("_" * 4, "_" * 6, "_" * 6, "_" * 25, "_" * 40)
         )
         byte = 0
-        word = byte / 4.0
-        if len(cls.field_defs) > 0:
-            for (
-                param_len,
-                _param_in_fmt,
-                param_name,
-                _out_format_fn,
-                _out,
-                comment,
-            ) in cls.field_defs:
-                msg.append(
-                    item_line.format(byte, param_len, word, param_name, comment)
+        for (
+            param_len,
+            _param_in_fmt,
+            param_name,
+            _out_format_fn,
+            _out,
+            comment,
+        ) in cls.field_defs:
+            msg.append(
+                item_line.format(
+                    byte, param_len, byte / 4.0, param_name, comment
                 )
-                byte += param_len
-                word = byte / 4.0
+            )
+            byte += param_len
         if len(cls._derivn) > 0:
             msg.append("Derived items\n")
             for param_name, param_default, _out, comment in cls._derivn:
