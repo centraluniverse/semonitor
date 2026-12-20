@@ -219,7 +219,7 @@ class ParseDevice(dict[str, Any]):
         Returns:
             The device id as a string.
         """
-        return ("%x" % (se_id & 0xFF7FFFFF)).upper()
+        return f"{se_id & 0xFF7FFFFF:X}"
 
     @staticmethod
     def format_date_stamp(time_stamp: float) -> str:

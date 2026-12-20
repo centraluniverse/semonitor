@@ -637,7 +637,7 @@ def write_data(msg_dict: dict[str, Any], out_file: BinaryIO | None) -> None:
 
 def parse_id(se_id: int) -> str:
     """Return a device ID as uppercase hex, without its extra high bit."""
-    return ("%x" % (se_id & 0xFF7FFFFF)).upper()
+    return f"{se_id & 0xFF7FFFFF:X}"
 
 
 def format_date_stamp(time_stamp: float) -> str:
