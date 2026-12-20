@@ -346,7 +346,7 @@ class ParseDevice(dict[str, Any]):
         (se_type, se_id, dev_len) = struct.unpack(
             "<HLH", data[data_ptr : data_ptr + dev_hdr_len]
         )
-        data_ptr += dev_hdr_len
+        data_ptr = dev_hdr_len
 
         # For (almost) all subclasses, dev_type will already have this value.
         # This is necessary only when a default catchall parse is happening,
@@ -1099,7 +1099,7 @@ class ParseDeviceExplorer(ParseDevice):
         self.dev_type = f"{self._dev_name}_{se_type:#06x}"
         self._seId = self.parse_id(se_id)
 
-        data_ptr += dev_hdr_len
+        data_ptr = dev_hdr_len
         self.update(
             {
                 "seType": f"{se_type:#06x}",
