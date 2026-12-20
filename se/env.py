@@ -105,7 +105,6 @@ def _make_parser() -> SeArgumentParser:
         "-a",
         dest="append",
         action="store_true",
-        default=False,
         help="append to existing output files",
     )
     parser.add_argument(
@@ -132,14 +131,12 @@ def _make_parser() -> SeArgumentParser:
         "-f",
         dest="follow",
         action="store_true",
-        default=False,
         help="Wait for appended data as the input file grows (as in tail -f).",
     )
     parser.add_argument(
         "-m",
         dest="master",
         action="store_true",
-        default=False,
         help="function as an RS485 master",
     )
     parser.add_argument(
@@ -173,7 +170,6 @@ def _make_parser() -> SeArgumentParser:
         "-x",
         dest="xerror",
         action="store_true",
-        default=False,
         help="halt on data exception",
     )
     parser.add_argument(
