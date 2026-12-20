@@ -45,7 +45,7 @@ EVENT_ITEMS = ["Date", "Time", "ID", "Type", "Event1", "Event2", "Event3"]
 #   13  Etot: total energy produced (Wh)
 #   14  data14: ?
 #   15  data15: 0xff7fffff
-#   16  data16: 0.0
+#   16  CosPhi: cos φ
 #   17  data17: 0.0
 #   18  Pmax: max power (W) = 5000
 #   19  data19: 0.0
@@ -61,7 +61,7 @@ INV_IN_FMT = "<LLLffffffLLfLffLfffffLLffL"
 # length of data that will be unpacked
 INV_IN_FMT_LEN = (len(INV_IN_FMT) - 1) * 4
 # mapping of input data to device data items
-INV_IDX = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 18, 23]
+INV_IDX = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 16, 18, 23]
 # device data item names
 INV_ITEMS = [
     "Date",
@@ -77,6 +77,7 @@ INV_ITEMS = [
     "Freq",
     "Vdc",
     "Etot",
+    "CosPhi",
     "Pmax",
     "Pac",
 ]
@@ -87,6 +88,7 @@ INV_OUT_FMT = [
     "%s",
     "%d",
     "%d",
+    "%f",
     "%f",
     "%f",
     "%f",
@@ -375,8 +377,8 @@ IAC_INVERTER3 = Limit(0, 160)
 # trips are country configurable. 0 can be a legit "no grid" reading, so
 # outside 40..70 Hz it only warns.
 FREQ = Limit(0, 110, warn_lo=40, warn_hi=70)
-# Power factor, -1..1 by definition.
-COSPHI = Limit(-1, 1, no_value=NO_VALUE)
+# Power factor, -1..1 by definition. A float32 1.0 can come out as 1.0000001.
+COSPHI = Limit(-1.000001, 1.000001, no_value=NO_VALUE)
 
 # --- Power ---
 # AC power (W), 1-phase. Negative while an AC battery charges.
@@ -416,6 +418,7 @@ LIMITS: dict[str, dict[str, Limit]] = {
         "Iac": IAC_INVERTER,
         "Freq": FREQ,
         "Vdc": VDC_INVERTER,
+        "CosPhi": COSPHI,
         "Pmax": PMAX_INVERTER,
         "Pac": PAC_INVERTER,
         "Pavg": PAVG_INVERTER,
