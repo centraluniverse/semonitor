@@ -39,8 +39,6 @@ def run_mode(**fields: Any) -> se.env.RunMode:
     return se.env.RunMode(
         **{
             "serial_device": False,
-            "serial_type": None,
-            "passive_mode": True,
             "master_mode": False,
             "following": False,
             **fields,
@@ -311,8 +309,6 @@ def test_plain_options_are_stored(get_args: Callable[..., Any]) -> None:
 def test_run_mode_has_a_name_for_each_field() -> None:
     assert se.env.RunMode._fields == (
         "serial_device",
-        "serial_type",
-        "passive_mode",
         "master_mode",
         "following",
     )
@@ -749,49 +745,40 @@ def test_mode_without_a_serial_device(
     assert mode == expected
 
 
-# A serial device is meant to be followed, see test_serial_device_is_followed.
+# A serial device is always followed, see test_serial_device_is_followed.
 # The RunMode is compared without that field here, so that these tests only
-# check the rest. The same goes for -t 2 without master or commands, see
-# test_rs232_mode_is_not_passive, which is left out of the table.
+# check the rest. The -t type is not part of the RunMode, see
+# test_serial_device_with_its_type.
 SERIAL_MODES = [
     pytest.param(
-        ["-t", "4", "{port}"],
-        run_mode(serial_device=True, serial_type="4"),
-        id="rs485",
+        ["-t", "4", "{port}"], run_mode(serial_device=True), id="rs485"
+    ),
+    pytest.param(
+        ["-t", "2", "{port}"], run_mode(serial_device=True), id="rs232"
     ),
     pytest.param(
         ["-f", "-t", "4", "{port}"],
-        run_mode(serial_device=True, serial_type="4"),
+        run_mode(serial_device=True),
         id="rs485-follow-option",
     ),
     pytest.param(
         ["-m", "-t", "4", "-s", "1,2", "{port}"],
-        run_mode(
-            serial_device=True,
-            serial_type="4",
-            passive_mode=False,
-            master_mode=True,
-        ),
+        run_mode(serial_device=True, master_mode=True),
         id="rs485-master",
     ),
     pytest.param(
         ["-t", "4", "-c", "0a", "-s", "1", "{port}"],
-        run_mode(serial_device=True, serial_type="4", passive_mode=False),
+        run_mode(serial_device=True),
         id="rs485-command",
     ),
     pytest.param(
         ["-t", "2", "-c", "0a", "-s", "1", "{port}"],
-        run_mode(serial_device=True, serial_type="2", passive_mode=False),
+        run_mode(serial_device=True),
         id="rs232-command",
     ),
     pytest.param(
         ["-m", "-t", "4", "-s", "1", "-c", "0a", "{port}"],
-        run_mode(
-            serial_device=True,
-            serial_type="4",
-            passive_mode=False,
-            master_mode=True,
-        ),
+        run_mode(serial_device=True, master_mode=True),
         id="rs485-master-and-command",
     ),
 ]
@@ -814,10 +801,10 @@ def test_mode_with_a_serial_device(
 def test_serial_device_with_its_type(
     get_args: Callable[..., Any], serial_port: str, serial_type: str
 ) -> None:
-    _args, mode = get_args("-t", serial_type, serial_port)
+    args, mode = get_args("-t", serial_type, serial_port)
 
+    assert args.type == serial_type
     assert mode.serial_device
-    assert mode.serial_type == serial_type
     assert not mode.master_mode
 
 
@@ -881,14 +868,6 @@ def test_a_port_that_is_not_listed_is_not_a_serial_device(
     assert message == f"/dev/ttyUSB0{NOT_SERIAL}{ONLY_SERIAL}\n"
 
 
-def test_rs232_mode_is_not_passive(
-    get_args: Callable[..., Any], serial_port: str
-) -> None:
-    _args, mode = get_args("-t", "2", serial_port)
-
-    assert not mode.passive_mode
-
-
 @pytest.mark.parametrize("serial_type", ["2", "4"])
 def test_serial_device_is_followed(
     get_args: Callable[..., Any], serial_port: str, serial_type: str
@@ -896,6 +875,19 @@ def test_serial_device_is_followed(
     _args, mode = get_args("-t", serial_type, serial_port)
 
     assert mode.following
+
+
+@pytest.mark.parametrize("serial_type", ["2", "4"])
+def test_serial_device_is_followed_as_a_master_or_not(
+    get_args: Callable[..., Any], serial_port: str, serial_type: str
+) -> None:
+    _args, listener = get_args("-t", serial_type, serial_port)
+    _args, command = get_args(
+        "-t", serial_type, "-c", "0a", "-s", "1", serial_port
+    )
+
+    assert listener.following
+    assert command.following
 
 
 # the usage errors

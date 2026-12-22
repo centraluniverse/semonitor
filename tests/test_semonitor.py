@@ -160,8 +160,6 @@ def load_semonitor() -> ModuleType:
 def make_mode(**changes: Any) -> se.env.RunMode:
     mode = {
         "serial_device": False,
-        "serial_type": None,
-        "passive_mode": True,
         "master_mode": False,
         "following": False,
     }
@@ -198,12 +196,12 @@ def make_files(sm: ModuleType | None = None) -> SimpleNamespace:
     )
 
 
-PASSIVE_MODE = make_mode()
-# RS485 without taking part: the messages are not read like those of RS232.
-LISTEN_MODE = make_mode(serial_device=True, serial_type="4", passive_mode=False)
-MASTER_MODE = make_mode(
-    serial_device=True, serial_type="4", passive_mode=False, master_mode=True
-)
+# a file or stdin, read to its end on the main thread
+FILE_MODE = make_mode()
+# a serial device without taking part: it only listens, RS232 or RS485 alike.
+# Not following: the tests that use it read to a fixed end of the data.
+LISTEN_MODE = make_mode(serial_device=True)
+MASTER_MODE = make_mode(serial_device=True, master_mode=True, following=True)
 COMMAND_MODE = LISTEN_MODE
 
 
@@ -386,7 +384,7 @@ def process(
 def read(
     sm: ModuleType,
     files: SimpleNamespace,
-    mode: se.env.RunMode = PASSIVE_MODE,
+    mode: se.env.RunMode = FILE_MODE,
     **changes: Any,
 ) -> None:
     args = make_args(**changes)
@@ -552,7 +550,7 @@ def test_performance_data_is_written_as_json(
     req: bytes,
     _reply: bytes,
 ) -> None:
-    process(sm, req, files, PASSIVE_MODE)
+    process(sm, req, files, FILE_MODE)
 
     assert files.out.getvalue() == first_json_line(golden, recording)
 
@@ -564,7 +562,7 @@ def test_performance_data_is_written_as_json(
 def test_no_performance_data_means_nothing_is_written(
     sm: ModuleType, files: SimpleNamespace, req: bytes, _reply: bytes
 ) -> None:
-    process(sm, req, files, PASSIVE_MODE)
+    process(sm, req, files, FILE_MODE)
 
     assert not files.out.getvalue()
 
@@ -812,10 +810,10 @@ def test_master_grant_ack_with_data_releases_the_bus(
     + cases("encryption-key", first_exchanges(ENCRYPTION_KEY))
     + cases("master-grant-ack", first_exchanges(GRANT_ACK)),
 )
-def test_passive_mode_never_replies(
+def test_file_mode_never_replies(
     sm: ModuleType, files: SimpleNamespace, req: bytes, _reply: bytes
 ) -> None:
-    process(sm, req, files, PASSIVE_MODE)
+    process(sm, req, files, FILE_MODE)
 
     assert not files.line.written
     assert not files.rec.getvalue()
@@ -1134,7 +1132,7 @@ def test_without_strict_a_frame_out_of_range_is_acked(
 
 
 @pytest.mark.parametrize(
-    "mode", [PASSIVE_MODE, LISTEN_MODE], ids=["passive", "not-master"]
+    "mode", [FILE_MODE, LISTEN_MODE], ids=["file", "not-master"]
 )
 def test_only_the_master_nacks(
     sm: ModuleType,
@@ -1277,7 +1275,7 @@ def run_line(
 
 
 @pytest.mark.parametrize(
-    "mode", [PASSIVE_MODE, LISTEN_MODE], ids=["passive", "not-passive"]
+    "mode", [FILE_MODE, LISTEN_MODE], ids=["file", "serial-listen"]
 )
 def test_a_partial_message_before_the_first_magic_number_is_discarded(
     sm: ModuleType,
@@ -1313,7 +1311,7 @@ def test_every_frame_that_is_not_whole_is_rejected_with_a_reason(
     rec = golden("rec", sample).read_bytes()
     files.line = FakeLine(rec)
     with caplog.at_level(logging.ERROR, logger="se.msg"):
-        read(sm, files, PASSIVE_MODE)
+        read(sm, files, FILE_MODE)
 
     assert files.out.getvalue() == golden("json", sample).read_bytes()
     frames = rec.split(MAGIC)[1:-1]
@@ -1822,7 +1820,7 @@ def test_file_is_read_and_the_json_goes_to_a_file(
     assert Path("out.json").read_bytes() == golden("json", sample).read_bytes()
 
 
-def test_serial_device_is_only_listened_to_in_passive_mode(
+def test_rs485_device_without_master_is_read_by_a_thread(
     run_semonitor: Callable[..., Any],
     golden: Callable[..., Any],
     monkeypatch: pytest.MonkeyPatch,
