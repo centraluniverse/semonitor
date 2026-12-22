@@ -22,12 +22,16 @@ logger = se.logutils.get_logger(__name__)
 
 SLEEP_INTERVAL = 0.1
 READ_SIZE = 65536  # the most bytes to read from the input at once
+# junk without a magic number is discarded in blocks of this size, so it is not
+# kept until a magic number comes
+JUNK_BLOCK = 65536
 
 # message constants
 # The magic number starts each telegram. 12 34 56 78 was the original protocol
 # version, it is no longer seen.
 magic = b"\x12\x34\x56\x79"
 MAGIC_LEN = len(magic)
+MAGIC_MIN_CUT = 2  # bytes of a magic number at the end of a header, to count it
 MSG_HDR_LEN = 16
 CHECKSUM_LEN = 2
 
@@ -169,20 +173,27 @@ class Framer:
     The framer reads nothing and writes nothing: the bytes read are given to
     feed, and next_frame returns the frames in the bytes it has got. What is
     not a frame yet stays in the buffer, so a frame that needs more bytes is
-    cut the same way, however the bytes arrive.
+    cut the same way, however the bytes arrive. Anything the framer is not
+    sure of stays in the buffer too, and is looked at again for the next magic
+    number, so no bytes are lost with a frame that is damaged.
 
     A telegram is the magic number and one or more frames. A frame is
     delimited by its length: the header gives the length of the data, and the
-    checksum follows the data. The bytes before the magic number are discarded.
+    checksum follows the data. The bytes before the magic number are discarded,
+    in blocks while no magic number comes, so that junk does not fill memory.
     The frame after a frame that is framed (its checksum is correct) follows
     it at once, the magic number comes again with the next telegram. A frame
-    that is not framed is returned to be rejected, see validate_msg.
+    that is not framed is returned to be rejected, see validate_msg, and its
+    bytes are looked at again. So are the bytes of a header whose length
+    disagrees with its inverse, which is rejected.
     """
 
     def __init__(self) -> None:
         """Start with an empty buffer, looking for the magic number."""
         self._buf = bytearray()
         self._stage = Stage.SYNC
+        # the bytes at the start of the buffer without a magic number in them
+        self._scanned = 0
 
     def feed(self, data: bytes) -> None:
         """Add the bytes read to the buffer."""
@@ -217,12 +228,17 @@ class Framer:
         Returns:
             _AGAIN once the magic number is found, or None if it is not yet.
         """
-        index = self._buf.find(magic)
+        index = self._buf.find(magic, self._scanned)
         if index < 0:
             if eof:  # no magic number before the end of the input
-                self._discard(len(self._buf))
+                self._discard_junk(len(self._buf), ended=True)
+                self._scanned = 0
+            else:  # a cut off magic number may end the buffer
+                self._scanned = max(0, len(self._buf) - MAGIC_LEN + 1)
+                self._scanned -= self._discard_junk(self._scanned, ended=False)
             return None
-        self._discard(index)
+        self._scanned = 0
+        self._discard_junk(index, ended=True)
         del self._buf[:MAGIC_LEN]
         self._stage = Stage.FIRST
         return _AGAIN
@@ -231,9 +247,13 @@ class Framer:
         """
         Return the frame that follows a magic number.
 
-        A frame is returned whatever its checksum, so that it is rejected. A
-        header whose length disagrees with its inverse is rejected, as an
-        empty message, and its bytes are kept for the magic number search.
+        A frame is returned whatever its checksum, so that it is rejected. If
+        the length is confirmed by its inverse but the checksum is wrong, a
+        lost or added byte may have shifted the frame, so the frame that
+        follows may be in its bytes. They are kept, for the magic number
+        search. A header whose length disagrees with its inverse is rejected,
+        as an empty message, and its bytes are kept the same way: they may hold
+        the magic number of the next telegram.
 
         Returns:
             The frame, _AGAIN or None, see next_frame.
@@ -256,7 +276,8 @@ class Framer:
             return None
         msg = bytes(buf[:length])
         framed = frame_length(msg) is not None
-        del buf[: len(msg)]
+        if len(msg) < length or framed:  # else kept, for the magic number
+            del buf[: len(msg)]
         self._stage = Stage.CHAINED if framed else Stage.SYNC
         return msg
 
@@ -264,13 +285,28 @@ class Framer:
         """
         Skip the bytes of a header that are no header of a frame.
 
-        That is a header cut short by the end of the input.
+        That is a header cut short by the end of the input, a repeated magic
+        number, and a fragment before a magic number. They are skipped so that
+        the frame that follows is not lost.
 
         Returns:
             True if bytes were skipped, False if header may be a header.
         """
         if len(header) < MSG_HDR_LEN:  # end of the input in the header
             self._discard(len(header))
+            self._stage = Stage.SYNC
+            return True
+        # a repeated magic number (M M X) is skipped, a header can't start with
+        # it. Not logged: it is no data, and on real data it occurs about 73
+        # thousand times a day, which the scan of the magic numbers ignored too.
+        if header[:MAGIC_LEN] == magic:
+            del self._buf[:MAGIC_LEN]
+            return True
+        offset = magic_offset(header)
+        if offset is not None:
+            # a fragment before a magic number: resync at once, and keep the
+            # magic number and what follows it
+            self._discard(offset)
             self._stage = Stage.SYNC
             return True
         return False
@@ -293,7 +329,11 @@ class Framer:
         if len(buf) < MSG_HDR_LEN and not (eof or ended):
             return None
         header = bytes(buf[:MSG_HDR_LEN])
-        is_header = not ended and len(header) == MSG_HDR_LEN
+        is_header = (
+            not ended
+            and len(header) == MSG_HDR_LEN
+            and magic_offset(header) is None
+        )
         length = header_length(header) if is_header else None
         if length is not None:
             if len(buf) < length and not eof:
@@ -304,6 +344,31 @@ class Framer:
                 return msg
         self._stage = Stage.SYNC  # the telegram ended, or not a frame
         return _AGAIN
+
+    def _discard_junk(self, length: int, *, ended: bool) -> int:
+        """
+        Discard the bytes before a magic number, in blocks of JUNK_BLOCK.
+
+        Junk without a magic number is not kept until one comes: each block
+        of it is discarded as soon as it is scanned, so the buffer does not
+        grow without limit. The blocks are the same however the bytes arrive.
+
+        Args:
+            length: The number of bytes at the start without a magic number.
+            ended: True if the junk ends at length, and the rest of it is
+                discarded too.
+
+        Returns:
+            The number of bytes discarded.
+        """
+        discarded = 0
+        while length - discarded >= JUNK_BLOCK:
+            self._discard(JUNK_BLOCK)
+            discarded += JUNK_BLOCK
+        if ended:
+            self._discard(length - discarded)
+            discarded = length
+        return discarded
 
     def _discard(self, length: int) -> None:
         """
@@ -322,6 +387,23 @@ class Framer:
         logger.data("Discarding %s bytes before the magic number", len(data))
         for line in se.logutils.format_data(data):
             logger.data(line)
+
+
+def magic_offset(msg: bytes) -> int | None:
+    """
+    Return the offset of a magic number in msg, after its first byte.
+
+    A magic number cut off at the end of msg counts too, if at least
+    MAGIC_MIN_CUT of its bytes are there, as the rest of it may follow the msg.
+
+    Returns:
+        The offset, or None if msg holds no magic number after its first byte.
+    """
+    for offset in range(1, len(msg)):
+        tail = msg[offset : offset + MAGIC_LEN]
+        if len(tail) >= MAGIC_MIN_CUT and magic.startswith(tail):
+            return offset
+    return None
 
 
 def header_length(msg: bytes) -> int | None:
