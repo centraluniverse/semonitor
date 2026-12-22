@@ -1279,7 +1279,7 @@ def run_line(
 @pytest.mark.parametrize(
     "mode", [PASSIVE_MODE, LISTEN_MODE], ids=["passive", "not-passive"]
 )
-def test_first_partial_message_is_skipped_in_passive_mode(
+def test_a_partial_message_before_the_first_magic_number_is_discarded(
     sm: ModuleType,
     caplog: pytest.LogCaptureFixture,
     golden: Callable[..., Any],
@@ -1294,11 +1294,11 @@ def test_first_partial_message_is_skipped_in_passive_mode(
 
     assert plain.out.getvalue() == golden("json", sample).read_bytes()
     assert cut.out.getvalue() == plain.out.getvalue()
-    # A bus that is only listened to is not joined halfway: the partial
-    # message is read, and found to be nothing. Passive reading skips it. A
-    # recording that starts mid-message joins the partial to its first bytes.
-    joined = not rec.startswith(MAGIC)
-    assert cut_ignored - plain_ignored == (mode == LISTEN_MODE and not joined)
+    # The partial message is no frame, as it has no magic number in front of
+    # it. It is discarded before the first magic number, in every mode, and
+    # is not handed on as a message to be ignored.
+    assert cut_ignored == plain_ignored
+    assert "Discarding" in caplog.text
     assert not cut.line.written
     assert not sm.thread_lock.locked()
 
@@ -1322,23 +1322,14 @@ def test_every_frame_that_is_not_whole_is_rejected_with_a_reason(
         for r in caplog.records
         if r.name == "se.msg" and r.levelno == logging.ERROR
     ]
-    not_whole = [frame for frame in frames if not is_whole(frame)]
-    # A frame that can hold a header and a checksum is rejected with an error
-    # of its own. A shorter piece (a frame cut short by the next magic number)
-    # is no frame: it is skipped without a message.
-    fragments = [
-        frame
-        for frame in not_whole
-        if len(frame) < se.msg.MSG_HDR_LEN + se.msg.CHECKSUM_LEN
-    ]
-    assert len(rejected) == len(not_whole) - len(fragments)
+    assert len(rejected) == sum(not is_whole(frame) for frame in frames)
     assert all(r.getMessage() for r in rejected)
 
 
 @pytest.mark.parametrize(
     ("stream", "logged"),
     [
-        pytest.param(b"", False, id="empty"),
+        pytest.param(b"", True, id="empty"),
         pytest.param(b"x" + MAGIC + b"y", True, id="data"),
     ],
 )
@@ -1365,11 +1356,15 @@ def test_messages_of_zeros_or_nothing_are_ignored(
     monkeypatch: pytest.MonkeyPatch,
     sample: str,
 ) -> None:
+    # A frame of zeros is never read whole, so the reader is given them
     seen = []
     monkeypatch.setattr(sm, "process_msg", lambda msg, *_rest: seen.append(msg))
     good, _ = recorded_exchange(sample, POST_DATA, carries_data)
-    files.line = FakeLine(
-        b"x" + MAGIC + MAGIC + bytes(8) + MAGIC + good + MAGIC + b"\x00\x01"
+    replies = iter(
+        [(b"", False), (bytes(8), False), (good, False), (b"\x00\x01", True)]
+    )
+    monkeypatch.setattr(
+        sm.se.msg.MsgReader, "read_msg", lambda *_args: next(replies)
     )
 
     read(sm, files)
@@ -1570,7 +1565,7 @@ def command_run(
     monkeypatch.setattr(sm, "time", fake_time(sleep=sleeps.append))
     (_, ack) = recorded_exchange(command_recording, POST_DATA)
     (_, time_reply) = recorded_exchange(command_recording, GET_GMT)
-    files.line = FakeLine(ack + MAGIC + time_reply + MAGIC)
+    files.line = FakeLine(MAGIC + ack + MAGIC + time_reply + MAGIC)
     return SimpleNamespace(sleeps=sleeps, time_reply=time_reply)
 
 
@@ -1876,23 +1871,11 @@ def test_serial_device_output_is_appended_with_option_a(
 
 
 def test_rs232_device_is_read_by_a_thread_while_the_program_waits(
-    request: Any,
     run_semonitor: Callable[..., Any],
     golden: Callable[..., Any],
     monkeypatch: pytest.MonkeyPatch,
     sample: str,
 ) -> None:
-    if sample == "7f104920":
-        # the recording starts with text, and RS232 does not resync (Issue #75)
-        request.applymarker(
-            pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "Issue #75: recording starts with 197 bytes of text (old "
-                    "network mode); the RS232 header read does not resync"
-                ),
-            )
-        )
     line = FakeSerialLine(golden("rec", sample).read_bytes(), DEVICE)
     install_serial(monkeypatch, line)
     threads = patch_threads(monkeypatch)
@@ -1919,7 +1902,7 @@ def test_command_mode_sends_the_commands_and_writes_the_responses(
     sample: str,
 ) -> None:
     (_, ack) = recorded_exchange(sample, POST_DATA)
-    line = FakeSerialLine(ack + MAGIC, DEVICE)
+    line = FakeSerialLine(MAGIC + ack + MAGIC, DEVICE)
     install_serial(monkeypatch, line)
     delays: list[Any] = []
     monkeypatch.setattr(time, "sleep", delays.append)
@@ -1949,7 +1932,7 @@ def test_command_mode_as_master_grants_the_bus_after_each_command(
     sample: str,
 ) -> None:
     (_, ack) = recorded_exchange(sample, POST_DATA)
-    line = FakeSerialLine(ack + MAGIC, DEVICE)
+    line = FakeSerialLine(MAGIC + ack + MAGIC, DEVICE)
     install_serial(monkeypatch, line)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     timers = []
