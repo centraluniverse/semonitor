@@ -37,9 +37,9 @@ PARSED_ID = "7F104920"
 # Input: the "not populated" float, which some fields turn into a nan.
 FLOAT_NAN = struct.pack("<L", 0xFF7FFFFF)
 
-# The mode to read a recording like a passive sniffer on a RS485 bus does.
-PASSIVE = types.SimpleNamespace(
-    passive_mode=True, serial_type="4", following=False
+# The mode to read a recording like a serial device without a master does.
+LISTENER = types.SimpleNamespace(
+    serial_device=True, master_mode=False, following=False
 )
 
 # Function codes whose messages carry no arguments.
@@ -137,7 +137,7 @@ DECODED_FUNCTIONS = {
 def read_frames(sample: str) -> list[tuple[int, bytes]]:
     frames = []
     with (GOLDEN_DIR / "rec" / f"{sample}.rec").open("rb") as rec:
-        reader = se.msg.MsgReader(rec, None, PASSIVE, {})  # type: ignore[arg-type]  # a test double
+        reader = se.msg.MsgReader(rec, None, LISTENER, {})  # type: ignore[arg-type]  # a test double
         while True:
             msg, eof = reader.read_msg()
             if msg:

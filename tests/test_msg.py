@@ -60,8 +60,6 @@ def inverse_mismatch(msg: bytes) -> str:
 def run_mode(*, following: bool = False) -> se.env.RunMode:
     return se.env.RunMode(
         serial_device=False,
-        serial_type=None,
-        passive_mode=True,
         master_mode=False,
         following=following,
     )

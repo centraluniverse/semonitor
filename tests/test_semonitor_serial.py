@@ -78,7 +78,6 @@ class SerialSemonitor:
 
     def __init__(self, workdir: Path, tty_type: str) -> None:
         self.workdir = Path(workdir)
-        self.active = tty_type == "2"
         self.master: Any
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)
@@ -228,21 +227,18 @@ class SerialSemonitor:
         """Unplug the port, and wait for the end of semonitor."""
         self.wait_until_taken()
         self.unplug()
-        if self.active:
-            # Waits for a Ctrl-C when the read thread has nothing to read.
-            self._wait_for(
-                "the end of the data was not noticed",
-                lambda: (
-                    self.proc.poll() is not None or "End of file" in self.log
-                ),
-            )
-            self.proc.send_signal(signal.SIGINT)
+        # Waits for a Ctrl-C when the read thread has nothing to read.
+        self._wait_for(
+            "the end of the data was not noticed",
+            lambda: self.proc.poll() is not None or "End of file" in self.log,
+        )
+        self.proc.send_signal(signal.SIGINT)
         assert self.wait_for_exit(DEADLINE) is not None, (
             f"semonitor did not end\n{self.log}"
         )
         assert "Traceback" not in self.log, self.log
-        # RS232 is always active, RS485 only listens.
-        assert ("starting read thread" in self.log) is self.active, self.log
+        # Every serial device is read by the read thread, RS232 and RS485 alike.
+        assert "starting read thread" in self.log, self.log
 
 
 @pytest.fixture
@@ -299,7 +295,8 @@ def recording(golden: Callable[..., Any]) -> Recording:
     )
 
 
-# RS232 is always active, which is checked at the end of each run.
+# Both serial types are read the same way, which is checked at the end of each
+# run.
 TTY_TYPES = [
     "4",
     "2",
@@ -548,10 +545,8 @@ def test_a_frame_cut_off_by_the_end_of_the_line_is_lost(
     # a lost line is a failure, and the log names the device that was lost
     assert run.proc.returncode not in (None, 0), run.log
     assert port in run.log
-    # RS232 only records what it has read whole, so not a cut off message.
+    # only what is read whole is recorded, so not a cut off message
     assert stream.startswith(run.received())
-    if not run.active:
-        assert run.received() == stream
 
 
 # The 4 byte integer of the first meter, that is 0 in the recording, is

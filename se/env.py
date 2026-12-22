@@ -35,8 +35,6 @@ class RunMode(NamedTuple):
     """How the program behaves, derived from the arguments."""
 
     serial_device: bool
-    serial_type: str | None  # serial device type: "2" or "4"
-    passive_mode: bool
     master_mode: bool
     following: bool
 
@@ -390,7 +388,7 @@ def _validate_mode(
     args: argparse.Namespace,
     *,
     serial_device: bool,
-) -> bool:
+) -> None:
     """
     Validate the master and command mode.
 
@@ -398,9 +396,6 @@ def _validate_mode(
         parser: The parser, to report an invalid combination of options.
         args: The parsed arguments.
         serial_device: True if the data source is a serial device.
-
-    Returns:
-        True if the mode is passive.
     """
     if args.master:
         if args.type != "4":
@@ -418,9 +413,6 @@ def _validate_mode(
             )
         if not serial_device:
             parser.error("Command mode only allowed with a serial device")
-
-    # an RS232 device is always active, an RS485 device only as a master
-    return not (args.type == "2" or args.master or args.commands)
 
 
 def _log_arguments(args: argparse.Namespace) -> None:
@@ -463,12 +455,10 @@ def get_args() -> tuple[argparse.Namespace, RunMode]:
     _configure_logging(args)
     serial_device = _is_serial_device(args)
     _validate_serial(parser, args, serial_device=serial_device)
-    passive_mode = _validate_mode(parser, args, serial_device=serial_device)
+    _validate_mode(parser, args, serial_device=serial_device)
     _log_arguments(args)
 
     return (
         args,
-        RunMode(
-            serial_device, args.type, passive_mode, args.master, args.follow
-        ),
+        RunMode(serial_device, args.master, args.follow),
     )
