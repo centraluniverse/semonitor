@@ -344,6 +344,22 @@ def test_checksum_error_reports_the_calculated_sum_as_expected(
     assert logged == f"Checksum error. {sums}"
 
 
+# --- the parts of a frame ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("msg", "offset"),
+    [
+        pytest.param(MAGIC + bytes(12), None, id="first-byte"),
+        pytest.param(b"\x00" + MAGIC + bytes(11), 1, id="second-byte"),
+        pytest.param(bytes(14) + MAGIC[:2], 14, id="cut-off"),
+        pytest.param(bytes(15) + MAGIC[:1], None, id="cut-off-too-short"),
+    ],
+)
+def test_the_offset_of_a_magic_number(msg: bytes, offset: int | None) -> None:
+    assert se.msg.magic_offset(msg) == offset
+
+
 # --- reading messages --------------------------------------------------------
 
 
@@ -514,6 +530,49 @@ def test_read_msg_resyncs_on_the_magic_number_after_a_damaged_frame(
 
 
 @pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_finds_the_frame_after_a_frame_that_lost_a_byte(
+    source: Any,
+) -> None:
+    # the length of the damaged frame is still read, so its end is taken from
+    # the length, and the magic number of the next frame is found after it
+    reader = new_reader(source(MAGIC + GOOD[:17] + GOOD[18:] + MAGIC + EMPTY))
+
+    results = read_all(reader)
+
+    assert EMPTY in [msg for msg, _ in results]
+
+
+@pytest.mark.parametrize("cut", [1, 3, 5])
+def test_a_fragment_before_a_magic_number_loses_no_frame(
+    caplog: pytest.LogCaptureFixture, cut: int
+) -> None:
+    # the header read swallows the magic number after the fragment, so the
+    # header is pushed back, and the magic number is found again
+    log_all(caplog, logging.ERROR)
+    reader = new_reader(make_file(MAGIC + GOOD[:cut] + MAGIC + EMPTY))
+
+    results = read_all(reader)
+
+    assert EMPTY in [msg for msg, _ in results]
+    # a data stream error, not a program error: logged at DATA, not an error
+    assert not messages(caplog, logging.ERROR)
+
+
+@pytest.mark.parametrize("cut", [1, 3, 5])
+def test_a_fragment_before_a_magic_number_is_logged_as_data(
+    caplog: pytest.LogCaptureFixture, cut: int
+) -> None:
+    log_all(caplog, DATA_LEVEL)
+    reader = new_reader(make_file(MAGIC + GOOD[:cut] + MAGIC + EMPTY))
+
+    read_all(reader)
+
+    assert f"Discarding {cut} bytes before the magic number" in messages(
+        caplog, DATA_LEVEL
+    )
+
+
+@pytest.mark.parametrize("source", SOURCES)
 def test_read_msg_does_not_take_a_frame_without_the_magic_number(
     source: Any,
 ) -> None:
@@ -522,10 +581,35 @@ def test_read_msg_does_not_take_a_frame_without_the_magic_number(
     assert read_all(reader) == [(EMPTY, False), (b"", True)]
 
 
-# frames from a recording of an inverter, 20230621.rec: the second follows
-# the first without a magic number
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_skips_a_repeated_magic_number_silently(
+    caplog: pytest.LogCaptureFixture, source: Any
+) -> None:
+    log_all(caplog, DATA_LEVEL)
+    reader = new_reader(source(MAGIC + MAGIC + GOOD + MAGIC + EMPTY))
+
+    assert read_all(reader) == [(GOOD, False), (EMPTY, False), (b"", True)]
+    # a repeated magic number is no data, and it is in every telegram
+    assert not messages(caplog, DATA_LEVEL)
+
+
+# frames from a recording of an inverter, 20230621.rec: the first is preceded
+# by a doubled magic number, the second follows the first without one
 REAL_FIRST = bytes.fromhex("0000ffff5e01feffffffba4c127380009532")
 REAL_SECOND = bytes.fromhex("0000ffff0200ba4c1273feffffff9a031bf7")
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_takes_the_frames_of_a_doubled_magic_number(
+    source: Any,
+) -> None:
+    reader = new_reader(source(MAGIC + MAGIC + REAL_FIRST + REAL_SECOND))
+
+    assert read_all(reader) == [
+        (REAL_FIRST, False),
+        (REAL_SECOND, False),
+        (b"", True),
+    ]
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -579,6 +663,24 @@ def test_read_msg_pushes_back_a_frame_with_a_bad_checksum_after_a_frame(
     assert "Discarding 21 bytes before the magic number" in messages(
         caplog, DATA_LEVEL
     )
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_read_msg_reads_the_bytes_pushed_back_before_a_following_frame(
+    source: Any,
+) -> None:
+    # A damaged frame whose data holds a frame. The bytes after that frame in
+    # the data are pushed back, and a frame may follow them without a magic.
+    inner = MAGIC + GOOD + b"\x00" * 4
+    damaged = corrupt(frame(1, inner), -1, 0x03)
+    reader = new_reader(source(MAGIC + damaged + MAGIC + EMPTY))
+
+    assert read_all(reader) == [
+        (damaged, False),
+        (GOOD, False),
+        (EMPTY, False),
+        (b"", True),
+    ]
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -660,6 +762,7 @@ def feed_in_pieces(stream: bytes, size: int) -> list[bytes]:
     return frames
 
 
+LOST_BYTE = GOOD[:17] + GOOD[18:] + MAGIC[:1]
 FRAMER_STREAMS = [
     pytest.param(
         MAGIC + GOOD + EMPTY + MAGIC + frame(3, b"\x09"),
@@ -677,6 +780,16 @@ FRAMER_STREAMS = [
         id="frame-without-magic",
     ),
     pytest.param(b"junk" + MAGIC + GOOD, [GOOD], id="junk-before-magic"),
+    pytest.param(
+        MAGIC + MAGIC + GOOD + MAGIC + EMPTY,
+        [GOOD, EMPTY],
+        id="repeated-magic",
+    ),
+    pytest.param(
+        MAGIC + GOOD[:17] + GOOD[18:] + MAGIC + EMPTY,
+        [LOST_BYTE, EMPTY],
+        id="lost-byte",
+    ),
     pytest.param(
         MAGIC + corrupt(GOOD, -1, 0x03) + MAGIC + GOOD,
         [corrupt(GOOD, -1, 0x03), GOOD],
@@ -753,6 +866,74 @@ def test_a_long_run_of_junk_gives_the_same_frames_fed_at_once_or_a_byte_at_a_tim
     assert one_at_a_time == whole
     assert messages(caplog, DATA_LEVEL) == whole_log
     assert whole_log[0] == "Discarding 5000 bytes before the magic number"
+
+
+def test_junk_without_a_magic_number_is_not_kept(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(se.msg, "JUNK_BLOCK", 64)
+    log_all(caplog, DATA_LEVEL)
+    framer = se.msg.Framer()
+
+    for _ in range(100):
+        framer.feed(bytes(50))
+        assert framer.next_frame() is None
+
+    # all but the last block, and a cut off magic number, is discarded already
+    discards = [m for m in messages(caplog, DATA_LEVEL) if "Discarding" in m]
+    assert discards == ["Discarding 64 bytes before the magic number"] * (
+        (100 * 50 - se.msg.MAGIC_LEN + 1) // 64
+    )
+
+
+def test_junk_longer_than_a_block_is_discarded_in_blocks(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(se.msg, "JUNK_BLOCK", 64)
+    log_all(caplog, DATA_LEVEL)
+    stream = bytes(150) + MAGIC + GOOD
+
+    caplog.clear()
+    whole = feed_in_pieces(stream, len(stream))
+    whole_log = messages(caplog, DATA_LEVEL)
+    caplog.clear()
+    one_at_a_time = feed_in_pieces(stream, 1)
+
+    assert whole == [GOOD]
+    assert one_at_a_time == whole
+    assert messages(caplog, DATA_LEVEL) == whole_log
+    assert [line for line in whole_log if line.startswith("Discarding")] == [
+        "Discarding 64 bytes before the magic number",
+        "Discarding 64 bytes before the magic number",
+        "Discarding 22 bytes before the magic number",
+    ]
+
+
+def test_a_magic_number_after_a_block_of_junk_is_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(se.msg, "JUNK_BLOCK", 64)
+    framer = se.msg.Framer()
+    framer.feed(bytes(70))
+    assert framer.next_frame() is None
+
+    framer.feed(MAGIC + GOOD)
+
+    assert framer.next_frame() == GOOD
+
+
+def test_a_later_frame_cut_off_in_its_header_does_not_delay_the_next() -> None:
+    # its length is right, but its bytes are not waited for
+    framer = se.msg.Framer()
+    framer.feed(MAGIC + GOOD + frame(2, bytes(200))[:8] + MAGIC + EMPTY)
+
+    assert framer.next_frame() == GOOD
+    assert framer.next_frame() == EMPTY
+
+
+def test_an_input_that_starts_with_a_frame_without_a_magic_number() -> None:
+    # as when the reading starts halfway a telegram
+    assert feed_in_pieces(GOOD + MAGIC + EMPTY, 7) == [EMPTY]
 
 
 # --- reading recordings ------------------------------------------------------

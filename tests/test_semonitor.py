@@ -1320,7 +1320,15 @@ def test_every_frame_that_is_not_whole_is_rejected_with_a_reason(
         for r in caplog.records
         if r.name == "se.msg" and r.levelno == logging.ERROR
     ]
-    assert len(rejected) == sum(not is_whole(frame) for frame in frames)
+    not_whole = [frame for frame in frames if not is_whole(frame)]
+    # A frame with a whole header is rejected with an error of its own, also
+    # if it ends before its checksum and the bytes of the next magic number
+    # are read as the checksum. A header cut short by the next magic number is
+    # no frame: it is skipped without a message.
+    fragments = [
+        frame for frame in not_whole if len(frame) < se.msg.MSG_HDR_LEN
+    ]
+    assert len(rejected) == len(not_whole) - len(fragments)
     assert all(r.getMessage() for r in rejected)
 
 
