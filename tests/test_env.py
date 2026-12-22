@@ -28,6 +28,7 @@ RS485_ONLY = "Master mode only allowed with RS485 serial device"
 NO_SERIAL_TYPE = "Input device type 2 or 4 must be specified for serial device"
 NOT_SERIAL = " is not a valid serial device\n"
 ONLY_SERIAL = "Input device types 2 and 4 are only valid for a serial device"
+ONLY_SERIAL_COMMAND = "Command mode only allowed with a serial device"
 
 
 def verbose_flags(count: int) -> list[str]:
@@ -356,9 +357,12 @@ def test_parser_error_prints_the_usage_and_exits_with_2(
     ],
 )
 def test_commands_are_split_per_command_and_argument(
-    get_args: Callable[..., Any], value: str, expected: list[list[str]]
+    get_args: Callable[..., Any],
+    serial_port: str,
+    value: str,
+    expected: list[list[str]],
 ) -> None:
-    args, _ = get_args("-c", value, "-s", "1")
+    args, _ = get_args("-t", "4", "-c", value, "-s", "1", serial_port)
 
     assert args.commands == expected
 
@@ -640,9 +644,11 @@ def test_log_levels_get_more_verbose_with_each_v(
 
 
 def test_nothing_is_dumped_without_verbose(
-    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+    get_args: Callable[..., Any],
+    serial_port: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    get_args("-c", "0a", "-s", "1")
+    get_args("-t", "4", "-c", "0a", "-s", "1", serial_port)
 
     assert not capsys.readouterr().err
 
@@ -672,18 +678,21 @@ def test_verbose_dumps_the_default_arguments(
 
 
 def test_verbose_dumps_all_arguments_sorted_by_name(
-    get_args: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+    get_args: Callable[..., Any],
+    serial_port: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     get_args(
         *("-a", "-b", 9600, "-c", "0a,l10/0b", "-f", "-o", "out.json"),
-        *("-r", "rec.bin", "-s", "7f", "-v", "-x", "--strict", "-"),
+        *("-r", "rec.bin", "-s", "7f", "-v", "-x", "--strict"),
+        *("-t", "4", serial_port),
     )
 
     assert capsys.readouterr().err == (
         "append: True\n"
         "baudrate: 9600\n"
         "commands: 0a,l10 0b\n"
-        "datasource: stdin\n"
+        f"datasource: {serial_port}\n"
         "follow: True\n"
         "logfile: stderr\n"
         "master: False\n"
@@ -692,7 +701,7 @@ def test_verbose_dumps_all_arguments_sorted_by_name(
         "record: rec.bin\n"
         "slaves: 7f\n"
         "strict: True\n"
-        "type: None\n"
+        "type: 4\n"
         "verbose: 1\n"
         "xerror: True\n"
     )
@@ -723,18 +732,6 @@ NON_SERIAL_MODES = [
     ),
     pytest.param(
         ["-f"], "stdin", run_mode(following=True), id="stdin-following"
-    ),
-    pytest.param(
-        ["-c", "0a", "-s", "7f104920"],
-        "stdin",
-        run_mode(passive_mode=False),
-        id="command-on-stdin",
-    ),
-    pytest.param(
-        ["-c", "0a/0b", "-s", "1", "capture.rec"],
-        "capture.rec",
-        run_mode(passive_mode=False),
-        id="commands-on-a-file",
     ),
 ]
 
@@ -940,6 +937,21 @@ def test_serial_device_is_followed(
         pytest.param(["-m"], RS485_ONLY, id="master-on-stdin"),
         pytest.param(["-m", "-s", "1", "-f"], RS485_ONLY, id="master-on-file"),
         pytest.param(["-c", "0a"], ONE_SLAVE, id="command-without-slave"),
+        pytest.param(
+            ["-c", "0a", "-s", "1"],
+            ONLY_SERIAL_COMMAND,
+            id="command-on-stdin-without-type",
+        ),
+        pytest.param(
+            ["-c", "0a", "-s", "1", "capture.rec"],
+            ONLY_SERIAL_COMMAND,
+            id="command-on-a-file-without-type",
+        ),
+        pytest.param(
+            ["-c", "0a", "-s", "1", "-"],
+            ONLY_SERIAL_COMMAND,
+            id="command-on-stdin-dash",
+        ),
         pytest.param(
             ["-c", "0a", "-s", "1,2"], ONE_SLAVE, id="command-with-two-slaves"
         ),
