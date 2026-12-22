@@ -386,7 +386,10 @@ def _validate_serial(
 
 
 def _validate_mode(
-    parser: argparse.ArgumentParser, args: argparse.Namespace
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    *,
+    serial_device: bool,
 ) -> bool:
     """
     Validate the master and command mode.
@@ -394,6 +397,7 @@ def _validate_mode(
     Args:
         parser: The parser, to report an invalid combination of options.
         args: The parsed arguments.
+        serial_device: True if the data source is a serial device.
 
     Returns:
         True if the mode is passive.
@@ -407,10 +411,13 @@ def _validate_mode(
             )
 
     # command mode validation
-    if args.commands and len(args.slaves) != 1:
-        parser.error(
-            "Exactly one slave address must be specified for command mode"
-        )
+    if args.commands:
+        if len(args.slaves) != 1:
+            parser.error(
+                "Exactly one slave address must be specified for command mode"
+            )
+        if not serial_device:
+            parser.error("Command mode only allowed with a serial device")
 
     # an RS232 device is always active, an RS485 device only as a master
     return not (args.type == "2" or args.master or args.commands)
@@ -456,7 +463,7 @@ def get_args() -> tuple[argparse.Namespace, RunMode]:
     _configure_logging(args)
     serial_device = _is_serial_device(args)
     _validate_serial(parser, args, serial_device=serial_device)
-    passive_mode = _validate_mode(parser, args)
+    passive_mode = _validate_mode(parser, args, serial_device=serial_device)
     _log_arguments(args)
 
     return (
