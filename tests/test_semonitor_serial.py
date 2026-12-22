@@ -45,7 +45,8 @@ LENGTH_ERRORS = (
     "doesn't match inverse length",
 )
 CHECKSUM_ERRORS = ("Checksum error",)
-EXTRA_BYTES = ("extra bytes",)
+# the bytes of a frame that is lost, are discarded before the next magic number
+DISCARDED = ("Discarding",)
 ANY_ERROR = (*LENGTH_ERRORS, *CHECKSUM_ERRORS, "too short", "Failed to parse")
 
 # Pyserial only lists the real ports, so the pseudo terminal is added to the
@@ -334,8 +335,8 @@ LAST_DATA = -3
 CHECKSUM_LOW = -2
 CHECKSUM_HIGH = -1
 
-# These move the end of the frame, or the next magic number: RS485 reads up
-# to the next magic number, so the frame is lost, and none of the others.
+# These move the next magic number, so the frame before it is not ended by
+# its length, but the frame is lost and discarded, and none of the others.
 FLIPPED_MAGIC = [
     pytest.param(flip(0, 0x01), id="flip-magic-0"),
     pytest.param(flip(1, 0x80), id="flip-magic-1"),
@@ -344,13 +345,13 @@ FLIPPED_MAGIC = [
 ]
 
 FRAMING_FAULTS = [
-    *[pytest.param(*f.values, EXTRA_BYTES, id=f.id) for f in FLIPPED_MAGIC],
-    pytest.param(drop(1), EXTRA_BYTES, id="drop-magic"),
+    *[pytest.param(*f.values, DISCARDED, id=f.id) for f in FLIPPED_MAGIC],
+    pytest.param(drop(1), DISCARDED, id="drop-magic"),
     pytest.param(flip(4, 0x01), LENGTH_ERRORS, id="flip-length"),
     pytest.param(flip(7, 0x80), LENGTH_ERRORS, id="flip-inverse-length"),
-    pytest.param(drop(8), LENGTH_ERRORS, id="drop-header"),
-    pytest.param(drop(IN_THE_DATA), LENGTH_ERRORS, id="drop-data"),
-    pytest.param(drop(CHECKSUM_HIGH), LENGTH_ERRORS, id="drop-checksum"),
+    pytest.param(drop(8), CHECKSUM_ERRORS, id="drop-header"),
+    pytest.param(drop(IN_THE_DATA), CHECKSUM_ERRORS, id="drop-data"),
+    pytest.param(drop(CHECKSUM_HIGH), CHECKSUM_ERRORS, id="drop-checksum"),
     pytest.param(insert(8), CHECKSUM_ERRORS, id="insert-header"),
     pytest.param(insert(IN_THE_DATA), CHECKSUM_ERRORS, id="insert-data"),
 ]
@@ -443,9 +444,9 @@ def test_the_data_is_converted_whatever_the_chunks(
     assert not run.rejected(ANY_ERROR)
 
 
-# A message without a length (RS485) ends with the next magic number. The
-# port stays open: waiting for more bytes than the message has, to fill a
-# buffer, would hold the message back for ever.
+# A frame ends by its length, on RS485 as on RS232, so the message is converted
+# without the next magic number. The port stays open: waiting for more bytes
+# than the message has, to fill a buffer, would hold the message back for ever.
 @pytest.mark.parametrize("tty_type", TTY_TYPES)
 def test_a_message_is_converted_without_waiting_for_more(
     serial_run: Callable[..., Any], recording: Recording, tty_type: str
@@ -492,7 +493,7 @@ def test_a_damaged_frame_is_lost_and_the_rest_is_converted_on_rs232(
     assert run.received() == stream
 
 
-# What is not a magic number does not tell the end of the message before.
+# Noise after a frame is not a frame: it is discarded, and the frame is kept.
 @pytest.mark.parametrize("noise", NOISE)
 def test_noise_between_the_frames_is_not_a_frame(
     serial_run: Callable[..., Any], recording: Recording, noise: bytes
@@ -568,15 +569,7 @@ def with_the_magic_in_the_data(recording: Recording) -> bytes:
     )
 
 
-@pytest.mark.parametrize(
-    "tty_type",
-    [
-        pytest.param(
-            "4", marks=pytest.mark.xfail(strict=True, reason="Issue #60")
-        ),
-        "2",
-    ],
-)
+@pytest.mark.parametrize("tty_type", ["4", "2"])
 def test_a_frame_with_the_magic_in_its_data_is_one_frame(
     serial_run: Callable[..., Any], recording: Recording, tty_type: str
 ) -> None:
@@ -597,9 +590,8 @@ def test_a_frame_with_the_magic_in_its_data_is_one_frame(
     assert not run.rejected(ANY_ERROR)
 
 
-# The length of the frame is all that RS232 has to find the next frame, so
+# The length of the frame is all that finds the next frame, so
 # a frame that does not have that length loses all the frames after it.
-@pytest.mark.xfail(strict=True, reason="Issue #61")
 @pytest.mark.parametrize(
     "fault",
     [
@@ -619,7 +611,6 @@ def test_rs232_finds_the_next_frame_after_a_lost_one(
     converted(run, recording, stream, lost={TARGET})
 
 
-@pytest.mark.xfail(strict=True, reason="Issue #62")
 @pytest.mark.parametrize("fault", FLIPPED_MAGIC)
 def test_rs232_does_not_take_a_frame_without_the_magic_number(
     serial_run: Callable[..., Any],

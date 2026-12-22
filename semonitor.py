@@ -191,9 +191,6 @@ def read_data(
     """
     eof = False
     reader = se.msg.MsgReader(files.data, files.rec, mode, state)
-    if mode.passive_mode:
-        # skip data until the start of the first complete message
-        (msg, eof) = reader.read_msg()
     while not eof:
         (msg, eof) = reader.read_msg()
         if eof:  # end of file

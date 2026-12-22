@@ -5,6 +5,7 @@ Reads, parses, formats, validates and sends the framed messages exchanged
 with SolarEdge inverters, including their CRC-16 checksums.
 """
 
+import enum
 import struct
 import time
 from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple
@@ -23,6 +24,8 @@ SLEEP_INTERVAL = 0.1
 READ_SIZE = 65536  # the most bytes to read from the input at once
 
 # message constants
+# The magic number starts each telegram. 12 34 56 78 was the original protocol
+# version, it is no longer seen.
 magic = b"\x12\x34\x56\x79"
 MAGIC_LEN = len(magic)
 MSG_HDR_LEN = 16
@@ -51,10 +54,9 @@ class MsgReader:
     """
     Read the messages of an input, a serial port, a file or stdin.
 
-    An RS232 frame is read as the magic number, header, data and checksum in
-    turn. Any other input is read in chunks, whatever has arrived, and cut at
-    the magic numbers. What is read after a message stays in the reader, so
-    one reader must read the whole input.
+    The input is read in chunks, whatever has arrived, and cut into frames by
+    a Framer. What kind of input it is does not matter to the framing, only
+    how a chunk is read, see se.files.read_available.
     """
 
     def __init__(
@@ -77,7 +79,7 @@ class MsgReader:
         self._rec_file = rec_file
         self._mode = mode
         self._log_state = state
-        self._buf = bytearray()
+        self._framer = Framer()
 
     def read_msg(self) -> tuple[bytes, bool]:
         """
@@ -85,74 +87,36 @@ class MsgReader:
 
         Returns:
             A tuple (msg, eof), where msg is the message without its magic
-            number and eof is True when the end of the input was reached.
+            number, which is not checked yet, see parse_msg. At the end of the
+            input msg is empty and eof is True.
         """
-        se.logutils.set_state(
-            self._log_state, "passiveMode", self._mode.passive_mode
-        )
-        se.logutils.set_state(
-            self._log_state, "serialType", self._mode.serial_type
-        )
         MsgSeq.data_in += 1
-        if self._mode.serial_type == "2":
-            (msg, eof) = self._read_rs232_frame()
-        else:
-            (msg, eof) = self._read_to_magic()
+        (msg, eof) = self._read_frame()
         if len(msg) > 0:  # don't log zero length messages
             logger.message(
                 "-->", MsgSeq.data_in, magic + msg, self._in_file.name
             )
         return (msg, eof)
 
-    def _read_rs232_frame(self) -> tuple[bytes, bool]:
+    def _read_frame(self) -> tuple[bytes, bool]:
         """
-        Read an RS232 frame, by the length in its header.
+        Read until the framer has a frame, or the input has ended.
 
         Returns:
-            A tuple (msg, eof), as for read_msg.
+            A tuple (frame, eof), as for read_msg.
         """
-        # read the magic number and header
-        msg = read_bytes(
-            self._in_file,
-            self._rec_file,
-            MAGIC_LEN + MSG_HDR_LEN,
-            self._mode,
-            self._log_state,
-        )
-        if len(msg) < MAGIC_LEN + MSG_HDR_LEN:  # end of file in the header
-            return (b"", True)
-        (data_len, _data_len_inv, _msg_seq, _from_addr, _to_addr, _function) = (
-            struct.unpack("<HHHLLH", msg[MAGIC_LEN:])
-        )
-        # read the data and checksum
-        msg += read_bytes(
-            self._in_file,
-            self._rec_file,
-            data_len + CHECKSUM_LEN,
-            self._mode,
-            self._log_state,
-        )
-        return (msg[MAGIC_LEN:], False)  # without the magic number
-
-    def _read_to_magic(self) -> tuple[bytes, bool]:
-        """
-        Read up to the next magic number, or to the end of the input.
-
-        Returns:
-            A tuple (msg, eof), as for read_msg.
-        """
+        eof = False
         while True:
-            index = self._buf.find(magic)
-            if index >= 0:
-                msg = bytes(self._buf[:index])
-                del self._buf[: index + MAGIC_LEN]
-                return (msg, False)
+            frame = self._framer.next_frame(eof=eof)
+            if frame is not None:
+                return (frame, False)
+            if eof:
+                return (b"", True)
             chunk = self._read_chunk()
-            if not chunk:  # end of file
-                msg = bytes(self._buf)
-                self._buf.clear()
-                return (msg, True)
-            self._buf += chunk
+            if chunk:
+                self._framer.feed(chunk)
+            else:
+                eof = True
 
     def _read_chunk(self) -> bytes:
         """
@@ -178,35 +142,231 @@ class MsgReader:
         return chunk
 
 
-def read_bytes(
-    in_file: DataFile,
-    rec_file: BinaryIO | None,
-    length: int,
-    mode: RunMode,
-    state: dict[str, Any],
-) -> bytes:
-    """
-    Read the specified number of bytes from the input file.
+class Stage(enum.Enum):
+    """Where the Framer is in the input."""
 
-    When following a growing file, waits for more data at the end of the
-    file. The bytes read are also written to the record file. Read and write
-    errors are raised, as they are not the end of the data.
+    SYNC = enum.auto()  # looking for the magic number
+    # at the header of the first frame of a telegram
+    FIRST = enum.auto()
+    # after a frame, where the next one may follow at once
+    CHAINED = enum.auto()
+
+
+# what a step of the framer gives besides a frame: the state changed, go on
+class _Again(enum.Enum):
+    """The type of _AGAIN, an enum so that a type checker knows the value."""
+
+    AGAIN = enum.auto()
+
+
+_AGAIN = _Again.AGAIN
+
+
+class Framer:
+    """
+    Cut the bytes of an input into frames.
+
+    The framer reads nothing and writes nothing: the bytes read are given to
+    feed, and next_frame returns the frames in the bytes it has got. What is
+    not a frame yet stays in the buffer, so a frame that needs more bytes is
+    cut the same way, however the bytes arrive.
+
+    A telegram is the magic number and one or more frames. A frame is
+    delimited by its length: the header gives the length of the data, and the
+    checksum follows the data. The bytes before the magic number are discarded.
+    The frame after a frame that is framed (its checksum is correct) follows
+    it at once, the magic number comes again with the next telegram. A frame
+    that is not framed is returned to be rejected, see validate_msg.
+    """
+
+    def __init__(self) -> None:
+        """Start with an empty buffer, looking for the magic number."""
+        self._buf = bytearray()
+        self._stage = Stage.SYNC
+
+    def feed(self, data: bytes) -> None:
+        """Add the bytes read to the buffer."""
+        self._buf += data
+
+    def next_frame(self, *, eof: bool = False) -> bytes | None:
+        """
+        Return the next frame in the bytes that were fed.
+
+        Args:
+            eof: True if no more bytes will be fed. What is left is a frame
+                that was cut short, or it is discarded.
+
+        Returns:
+            The frame without its magic number, or None if there is no frame
+            in the bytes fed yet, or none is left at the end of the input.
+        """
+        while True:
+            if self._stage is Stage.SYNC:
+                step = self._sync(eof=eof)
+            elif self._stage is Stage.FIRST:
+                step = self._first_frame(eof=eof)
+            else:
+                step = self._chained_frame(eof=eof)
+            if step is not _AGAIN:
+                return step
+
+    def _sync(self, *, eof: bool) -> bytes | _Again | None:
+        """
+        Look for the magic number, and discard the bytes before it.
+
+        Returns:
+            _AGAIN once the magic number is found, or None if it is not yet.
+        """
+        index = self._buf.find(magic)
+        if index < 0:
+            if eof:  # no magic number before the end of the input
+                self._discard(len(self._buf))
+            return None
+        self._discard(index)
+        del self._buf[:MAGIC_LEN]
+        self._stage = Stage.FIRST
+        return _AGAIN
+
+    def _first_frame(self, *, eof: bool) -> bytes | _Again | None:
+        """
+        Return the frame that follows a magic number.
+
+        A frame is returned whatever its checksum, so that it is rejected. A
+        header whose length disagrees with its inverse is rejected, as an
+        empty message, and its bytes are kept for the magic number search.
+
+        Returns:
+            The frame, _AGAIN or None, see next_frame.
+        """
+        buf = self._buf
+        if len(buf) < MSG_HDR_LEN and not eof:
+            return None
+        header = bytes(buf[:MSG_HDR_LEN])
+        if self._skip_junk_header(header):
+            return _AGAIN
+        length = header_length(header)
+        if length is None:
+            (data_len, data_len_inv) = struct.unpack_from("<HH", header)
+            reject_inverse(header, data_len, data_len_inv)
+            self._stage = Stage.SYNC
+            # an empty message, so that a caller that waits for a response
+            # goes on
+            return b""
+        if len(buf) < length and not eof:
+            return None
+        msg = bytes(buf[:length])
+        framed = frame_length(msg) is not None
+        del buf[: len(msg)]
+        self._stage = Stage.CHAINED if framed else Stage.SYNC
+        return msg
+
+    def _skip_junk_header(self, header: bytes) -> bool:
+        """
+        Skip the bytes of a header that are no header of a frame.
+
+        That is a header cut short by the end of the input.
+
+        Returns:
+            True if bytes were skipped, False if header may be a header.
+        """
+        if len(header) < MSG_HDR_LEN:  # end of the input in the header
+            self._discard(len(header))
+            self._stage = Stage.SYNC
+            return True
+        return False
+
+    def _chained_frame(self, *, eof: bool) -> bytes | _Again | None:
+        """
+        Return the frame that follows a framed frame, without a magic number.
+
+        The frame is taken when its header agrees with its inverse length, and
+        its checksum is correct, see frame_length.
+        Anything else is left in the buffer, for the magic number search, and
+        so is the magic number of the next telegram.
+
+        Returns:
+            The frame, _AGAIN or None, see next_frame.
+        """
+        buf = self._buf
+        # the magic number of the next telegram
+        ended = buf[:MAGIC_LEN] == magic
+        if len(buf) < MSG_HDR_LEN and not (eof or ended):
+            return None
+        header = bytes(buf[:MSG_HDR_LEN])
+        is_header = not ended and len(header) == MSG_HDR_LEN
+        length = header_length(header) if is_header else None
+        if length is not None:
+            if len(buf) < length and not eof:
+                return None
+            msg = bytes(buf[:length])
+            if len(msg) == length and frame_length(msg) is not None:
+                del buf[:length]
+                return msg
+        self._stage = Stage.SYNC  # the telegram ended, or not a frame
+        return _AGAIN
+
+    def _discard(self, length: int) -> None:
+        """
+        Log the bytes that are discarded before a magic number.
+
+        Each discard is logged at DATA, as the stream is damaged, not the
+        program.
+
+        Args:
+            length: The number of bytes to discard from the start.
+        """
+        if not length:
+            return
+        data = bytes(self._buf[:length])
+        del self._buf[:length]
+        logger.data("Discarding %s bytes before the magic number", len(data))
+        for line in se.logutils.format_data(data):
+            logger.data(line)
+
+
+def header_length(msg: bytes) -> int | None:
+    """
+    Return the length of the frame that the header of msg gives.
 
     Returns:
-        The bytes read, or b"" at end of file.
+        The length including the checksum, or None if the header is too short
+        or its inverse length does not agree with its length.
     """
-    se.logutils.set_state(state, "readLength", length)
-    in_buf = bytes(in_file.read(length))
-    if not in_buf and mode.following:  # at eof wait for more data
-        while not in_buf:
-            time.sleep(SLEEP_INTERVAL)
-            in_buf = in_file.read(length)
-    record_msg(in_buf, rec_file)
-    if in_buf:  # keep the last byte read at the end of the file
-        se.logutils.set_state(
-            state, "lastByteRead", f"{bytearray(in_buf)[-1]:02x}"
-        )
-    return in_buf
+    if len(msg) < MSG_HDR_LEN:
+        return None
+    (data_len, data_len_inv) = struct.unpack("<HH", msg[:4])
+    if data_len != ~data_len_inv & 0xFFFF:
+        return None
+    return int(MSG_HDR_LEN + data_len + CHECKSUM_LEN)
+
+
+def frame_length(msg: bytes) -> int | None:
+    """
+    Return the length of the frame at the start of msg, if it is valid.
+
+    The frame is valid when its inverse length agrees, the data fits in msg,
+    and the checksum is correct.
+
+    Returns:
+        The length of the frame including its checksum, or None if the frame
+        is not valid.
+    """
+    if len(msg) < MSG_HDR_LEN + CHECKSUM_LEN:
+        return None
+    (data_len, data_len_inv, msg_seq, from_addr, to_addr, function) = (
+        struct.unpack("<HHHLLH", msg[0:MSG_HDR_LEN])
+    )
+    length: int = MSG_HDR_LEN + data_len + CHECKSUM_LEN
+    if data_len != ~data_len_inv & 0xFFFF or length > len(msg):
+        return None
+    data = msg[MSG_HDR_LEN : MSG_HDR_LEN + data_len]
+    checksum = struct.unpack("<H", msg[length - CHECKSUM_LEN : length])[0]
+    calcsum = calc_crc(
+        struct.pack(">HLLH", msg_seq, from_addr, to_addr, function) + data
+    )
+    if calcsum != checksum:
+        return None
+    return length
 
 
 def parse_msg(msg: bytes) -> tuple[int, int, int, int, bytes]:
@@ -214,6 +374,9 @@ def parse_msg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     Parse a message into its sequence, addresses, function and data.
 
     Messages shorter than a header plus checksum are thrown out.
+
+    Args:
+        msg: The message, without its magic number.
 
     Returns:
         A tuple (msgSeq, fromAddr, toAddr, function, data). All fields are
@@ -243,11 +406,33 @@ def reject_msg(
     return (0, 0, 0, 0, b"")
 
 
+def reject_inverse(
+    msg: bytes, data_len: int, data_len_inv: int
+) -> tuple[int, int, int, int, bytes]:
+    """
+    Reject a message whose data length does not match its inverse length.
+
+    Returns:
+        The empty message tuple (0, 0, 0, 0, b"").
+    """
+    return reject_msg(
+        msg,
+        "Data length 0x%04x doesn't match inverse length 0x%04x, "
+        "expected 0x%04x",
+        data_len,
+        data_len_inv,
+        ~data_len & 0xFFFF,
+    )
+
+
 def validate_msg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     """
     Parse the header of a message and check its lengths and checksum.
 
     Extra bytes after the message are logged and discarded.
+
+    Args:
+        msg: The message, without its magic number.
 
     Returns:
         A tuple (msgSeq, fromAddr, toAddr, function, data), or the rejected
@@ -270,14 +455,7 @@ def validate_msg(msg: bytes) -> tuple[int, int, int, int, bytes]:
     )
     # data length must match inverse length, before the length is used
     if data_len != ~data_len_inv & 0xFFFF:
-        return reject_msg(
-            msg,
-            "Data length 0x%04x doesn't match inverse length 0x%04x, "
-            "expected 0x%04x",
-            data_len,
-            data_len_inv,
-            ~data_len & 0xFFFF,
-        )
+        return reject_inverse(msg, data_len, data_len_inv)
     # header + data + checksum can't be longer than the message
     if MSG_HDR_LEN + data_len + CHECKSUM_LEN > len(msg):
         return reject_msg(
